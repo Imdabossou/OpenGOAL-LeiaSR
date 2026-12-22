@@ -327,6 +327,8 @@ int main(int, char** argv) {
     }
     // smooth: no jump, and quicker when something gets close
     frames(1, {{0, depth_at(10)}}, 200);
+    // the distance is always from the frame before, so the first step still uses the old one
+    frames(1, {{0, depth_at(2)}}, 1);
     float last = out.convergence(), biggest = 0;
     int steps_near = 0, steps_far = 0;
     for (; !close_to(2.4f) && steps_near < 300; steps_near++) {
