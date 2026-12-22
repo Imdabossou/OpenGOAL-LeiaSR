@@ -168,8 +168,8 @@ void main() {
   transformed.xyz *= transformed.w;
   // scissoring area adjust
   transformed.y *= SCISSOR_ADJUST * HEIGHT_SCALE;
-  // hud sprites stay on the surface of the screen
-  gl_Position = rendermode == 2 ? transformed : stereo_scene(transformed);
+  // hud sprites are not part of the scene
+  gl_Position = rendermode == 2 ? stereo_flat(transformed) : stereo_scene(transformed);
 
   fragment_color *= 2;
   fragment_color.w *= 2;

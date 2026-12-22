@@ -30,7 +30,12 @@ class FakeWeaver : public SR::IGLWeaver1 {
   void setLatencyInFrames(uint64_t) override { wrong(); }
   void setLatency(uint64_t) override { wrong(); }
   uint64_t getLatency() const override { wrong(); }
-  void getPredictedEyePositions(float*, float*) override { wrong(); }
+  void getPredictedEyePositions(float* left, float* right) override {
+    for (int i = 0; i < 3; i++) {
+      left[i] = m_check + i;
+      right[i] = -left[i];
+    }
+  }
   void setInputViewTexture(GLuint texture, int width, int height, GLenum format) override {
     printf("texture %u %dx%d %x\n", texture, width, height, format);
   }

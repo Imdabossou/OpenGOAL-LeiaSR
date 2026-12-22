@@ -9,6 +9,17 @@
 
 namespace game_settings {
 
+// for an enum with a MAX. Unknown values, which may be from a newer version, are ignored.
+template <typename T>
+static void json_deserialize_enum(const json& j, const char* name, T& value) {
+  if (j.contains(name)) {
+    const int number = j.at(name);
+    if (number >= 0 && number < static_cast<int>(T::MAX)) {
+      value = static_cast<T>(number);
+    }
+  }
+}
+
 void to_json(json& j, const DebugSettings& obj) {
   json_serialize(version);
   json_serialize(show_imgui);
@@ -22,10 +33,22 @@ void to_json(json& j, const DebugSettings& obj) {
   json_serialize(hide_imgui_key);
   j["stereo_mode"] = static_cast<int>(obj.stereo_mode);
   j["stereo_last_mode"] = static_cast<int>(obj.stereo_last_mode);
+  json_serialize(stereo_steady_scale);
+  json_serialize(stereo_scale);
+  json_serialize(stereo_limit);
   json_serialize(stereo_separation);
   json_serialize(stereo_convergence);
-  json_serialize(stereo_keep_proportions);
   json_serialize(stereo_auto_convergence);
+  json_serialize(stereo_hide_edges);
+  json_serialize(stereo_hud_depth);
+  json_serialize(stereo_head_tracking);
+  json_serialize(stereo_head_strength);
+  json_serialize(stereo_swap_eyes);
+  json_serialize(stereo_ghosting_strength);
+  json_serialize(stereo_controller);
+  json_serialize(stereo_setup_done);
+  j["stereo_pop_out"] = static_cast<int>(obj.stereo_pop_out);
+  j["stereo_ghosting"] = static_cast<int>(obj.stereo_ghosting);
   j["toggle_fullscreen_key"] = obj.toggle_fullscreen_key;
 }
 
@@ -40,26 +63,44 @@ void from_json(const json& j, DebugSettings& obj) {
   json_deserialize_if_exists(text_check_range);
   json_deserialize_if_exists(text_max_range);
   json_deserialize_if_exists(hide_imgui_key);
-  if (j.contains("stereo_mode")) {
-    const int mode = j.at("stereo_mode");
-    if (mode >= 0 && mode < static_cast<int>(StereoMode::MAX)) {
-      obj.stereo_mode = static_cast<StereoMode>(mode);
-    }
+  json_deserialize_enum(j, "stereo_mode", obj.stereo_mode);
+  json_deserialize_enum(j, "stereo_last_mode", obj.stereo_last_mode);
+  if (obj.stereo_last_mode == StereoMode::OFF) {
+    obj.stereo_last_mode = StereoMode::LEIASR;
   }
-  if (j.contains("stereo_last_mode")) {
-    const int mode = j.at("stereo_last_mode");
-    if (mode > 0 && mode < static_cast<int>(StereoMode::MAX)) {
-      obj.stereo_last_mode = static_cast<StereoMode>(mode);
-    }
-  }
+  json_deserialize_enum(j, "stereo_pop_out", obj.stereo_pop_out);
+  json_deserialize_enum(j, "stereo_ghosting", obj.stereo_ghosting);
+  json_deserialize_if_exists(stereo_steady_scale);
+  json_deserialize_if_exists(stereo_scale);
+  json_deserialize_if_exists(stereo_limit);
   json_deserialize_if_exists(stereo_separation);
   json_deserialize_if_exists(stereo_convergence);
-  json_deserialize_if_exists(stereo_keep_proportions);
   json_deserialize_if_exists(stereo_auto_convergence);
-  obj.stereo_separation =
-      std::clamp(obj.stereo_separation, 0.f, DebugSettings::MAX_STEREO_SEPARATION);
-  obj.stereo_convergence = std::clamp(obj.stereo_convergence, DebugSettings::MIN_STEREO_CONVERGENCE,
-                                      DebugSettings::MAX_STEREO_CONVERGENCE);
+  json_deserialize_if_exists(stereo_hide_edges);
+  json_deserialize_if_exists(stereo_hud_depth);
+  json_deserialize_if_exists(stereo_head_tracking);
+  json_deserialize_if_exists(stereo_head_strength);
+  json_deserialize_if_exists(stereo_swap_eyes);
+  json_deserialize_if_exists(stereo_ghosting_strength);
+  json_deserialize_if_exists(stereo_controller);
+  json_deserialize_if_exists(stereo_setup_done);
+  using S = DebugSettings;
+  auto limit = [](float& value, float low, float high) { value = std::clamp(value, low, high); };
+  limit(obj.stereo_separation, 0.f, S::MAX_STEREO_SEPARATION);
+  limit(obj.stereo_convergence, S::MIN_STEREO_CONVERGENCE, S::MAX_STEREO_CONVERGENCE);
+  if (j.contains("stereo_separation") && !j.contains("stereo_scale")) {
+    // from a version that only had the separation: start with the same picture
+    const float convergence =
+        obj.stereo_auto_convergence ? S::DEFAULT_STEREO_CONVERGENCE : obj.stereo_convergence;
+    obj.stereo_scale = S::DEFAULT_STEREO_SEPARATION * S::DEFAULT_STEREO_CONVERGENCE /
+                       std::max(obj.stereo_separation * convergence, 0.001f);
+    obj.stereo_limit = std::max(obj.stereo_limit, obj.stereo_separation);
+  }
+  limit(obj.stereo_scale, S::MIN_STEREO_SCALE, S::MAX_STEREO_SCALE);
+  limit(obj.stereo_limit, S::MIN_STEREO_LIMIT, S::MAX_STEREO_SEPARATION);
+  limit(obj.stereo_hud_depth, -S::MAX_STEREO_HUD_DEPTH, S::MAX_STEREO_HUD_DEPTH);
+  limit(obj.stereo_head_strength, 0.f, 1.f);
+  limit(obj.stereo_ghosting_strength, 0.f, 2.f);
   if (j.contains("toggle_fullscreen_key")) {
     j.at("toggle_fullscreen_key").get_to(obj.toggle_fullscreen_key);
   }

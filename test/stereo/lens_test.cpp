@@ -1,4 +1,5 @@
 // Checks how the game reacts to the state of a LeiaSR display, with a stand-in for the LeiaSR SDK.
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -21,6 +22,10 @@ static struct {
   bool wanted = false;
   int instances = 0, enables = 0, alive = 0, weaves = 0;
   bool has_lens = true;
+  bool act = true, tracked = true;
+  int act_mode = SR_ACT_MODE_DYNAMIC;
+  float act_fixed = .02f, act_moving = .01f;
+  SrPoint3f left{-32, 10, 600}, right{32, 10, 600};
 } sim;
 
 extern "C" {
@@ -72,6 +77,38 @@ SrResult SR_CALL srWeaverWeave(SrWeaver) {
   sim.weaves++;
   return SR_SUCCESS;
 }
+SrResult SR_CALL srWeaverGetPredictedEyePositions(SrWeaver, SrPoint3f* l, SrPoint3f* r) {
+  *l = sim.left;
+  *r = sim.right;
+  return sim.tracked ? SR_SUCCESS : SR_ERROR_PLATFORM_DISCONNECTED;
+}
+static SrResult act() {
+  return sim.act ? SR_SUCCESS : SR_ERROR_FEATURE_NOT_SUPPORTED;
+}
+SrResult SR_CALL srWeaverGetACTMode(SrWeaver, SrACTMode* m) {
+  *m = (SrACTMode)sim.act_mode;
+  return SR_SUCCESS;
+}
+SrResult SR_CALL srWeaverSetACTMode(SrWeaver, SrACTMode m) {
+  sim.act_mode = m;
+  return SR_SUCCESS;
+}
+SrResult SR_CALL srWeaverGetCrosstalkStaticFactor(SrWeaver, float* f) {
+  *f = sim.act_fixed;
+  return act();
+}
+SrResult SR_CALL srWeaverSetCrosstalkStaticFactor(SrWeaver, float f) {
+  sim.act_fixed = f;
+  return act();
+}
+SrResult SR_CALL srWeaverGetCrosstalkDynamicFactor(SrWeaver, float* f) {
+  *f = sim.act_moving;
+  return act();
+}
+SrResult SR_CALL srWeaverSetCrosstalkDynamicFactor(SrWeaver, float f) {
+  sim.act_moving = f;
+  return act();
+}
 SrResult SR_CALL srCreateDisplay(SrInstance, const SrDisplayCreateInfo*, SrDisplay* o) {
   sim.alive++;
   *o = (SrDisplay)1;
@@ -119,6 +156,7 @@ SrResult SR_CALL srLensIsEnabledByPreference(SrLens, SrBool32* e) {
 static struct {
   bool installed = false, throws = false, vote = true, lens = true;
   int64_t left = 0;
+  float eyes[2][3] = {{-3.2f, 1, 60}, {3.2f, 1, 60}};  // in another unit
   int alive = 0, created = 0, enables = 0, weaves = 0;
   bool wanted = false;
 } old_sim;
@@ -143,6 +181,11 @@ bool LegacyLeiaSr::weave(unsigned texture, int w, int h, unsigned, std::string& 
     return false;
   }
   old_sim.weaves++;
+  return true;
+}
+bool LegacyLeiaSr::eyes(float left[3], float right[3]) {
+  memcpy(left, old_sim.eyes[0], 12);
+  memcpy(right, old_sim.eyes[1], 12);
   return true;
 }
 LegacyLeiaSr::State LegacyLeiaSr::state() {
@@ -315,6 +358,93 @@ int main() {
   CHECK(says("in 3D mode") && old_sim.created == 0 && sim.weaves == 1);
   start([] {});
   CHECK(sim.weaves > 0);
+
+  // head tracking
+  auto& set = Gfx::g_debug_settings;
+  auto frames = [&](int count) {
+    for (int i = 0; i < count; i++) {
+      g_output.m_head_time = SDL_GetTicks() - 16;
+      frame(false);
+    }
+  };
+  frames(10);
+  CHECK(!g_output.sees_eyes() && g_output.m_head.length() == 0);  // off
+  for (bool old : {false, true}) {
+    start([&] {
+      sim.loader_ok = !old;
+      old_sim.installed = old;
+    });
+    set.stereo_head_tracking = true;
+    frames(20);
+    CHECK(g_output.sees_eyes() && g_output.m_head.length() < 1e-3f);  // sitting still
+    // 32 mm to the right, and 16 mm up
+    sim.left = {0, 26, 600};
+    sim.right = {64, 26, 600};
+    const float moved[2][3] = {{0, 2.6f, 60}, {6.4f, 2.6f, 60}};
+    memcpy(old_sim.eyes, moved, sizeof(moved));
+    frames(3);
+    CHECK(g_output.m_head.x() > .2f && g_output.m_head.x() < .95f);  // no jump
+    frames(60);
+    CHECK(std::abs(g_output.m_head.x() - 1) < .08f && std::abs(g_output.m_head.y() - .5f) < .05f);
+    // small noise is reduced
+    const float before = g_output.m_head.x();
+    sim.left.x = 2;
+    sim.right.x = 66;
+    old_sim.eyes[0][0] = .2f;
+    old_sim.eyes[1][0] = 6.6f;
+    frames(1);
+    CHECK(g_output.m_head.x() - before < .02f);
+    // stays like this: this becomes the middle
+    frames(6000);
+    CHECK(g_output.m_head.length() < .02f);
+    set.stereo_head_tracking = false;
+    frames(1);
+    CHECK(g_output.m_head.length() == 0);
+  }
+  // lost: back to the middle, slowly
+  start([] {});
+  set.stereo_head_tracking = true;
+  frames(5);
+  sim.left.x += 60;
+  sim.right.x += 60;
+  frames(40);
+  const float far_right = g_output.m_head.x();
+  sim.tracked = false;
+  frames(3);
+  CHECK(!g_output.sees_eyes() && g_output.m_head.x() > far_right * .8f);
+  frames(300);
+  CHECK(g_output.m_head.x() < .01f);
+  // nonsense from the tracker
+  sim.tracked = true;
+  sim.left = sim.right = {0, 0, 0};
+  frames(3);
+  sim.left.x = NAN;
+  frames(3);
+  CHECK(std::isfinite(g_output.m_head.x()) && !g_output.sees_eyes());
+  set.stereo_head_tracking = false;
+
+  // ghosting: nothing is changed, unless the user wants it
+  using Ghosting = game_settings::StereoGhosting;
+  start([] {});
+  frames(2);
+  CHECK(sim.act_mode == SR_ACT_MODE_DYNAMIC && g_output.has_ghosting_control());
+  set.stereo_ghosting = Ghosting::FIXED;
+  set.stereo_ghosting_strength = 1.5f;
+  frames(3);
+  CHECK(sim.act_mode == SR_ACT_MODE_STATIC && std::abs(sim.act_fixed - .03f) < 1e-6f);
+  set.stereo_ghosting = Ghosting::AUTO;
+  frames(1);
+  CHECK(sim.act_mode == SR_ACT_MODE_DYNAMIC && sim.act_fixed == .02f && sim.act_moving == .01f);
+  sim.act_fixed = .05f;  // LeiaSR changed it
+  frames(2);
+  CHECK(sim.act_fixed == .05f);
+  // not supported
+  start([] { sim.act = false; });
+  frames(2);
+  CHECK(!g_output.has_ghosting_control() && says("in 3D mode"));
+  CHECK(g_output.report().find("not supported") != std::string::npos);
+  start([] {});
+  CHECK(g_output.has_ghosting_control());
   g_output.shutdown();
   CHECK(sim.alive == 0 && old_sim.alive == 0);
   CHECK(glGetError() == GL_NO_ERROR);

@@ -33,6 +33,8 @@ int main(int argc, char** argv) {
   CHECK(sr->state().lens_on);
   CHECK(sr->weave(7, 7680, 2160, 0x8058, error));
   CHECK(sr->weave(7, 7680, 2160, 0x8058, error));
+  float left[3] = {}, right[3] = {};
+  CHECK(sr->eyes(left, right) && left[0] == 1234 && left[2] == 1236 && right[1] == -1235);
   CHECK(!sr->weave(7, 7680, 2160, 0x8058, error) && error == "test: weave failed");
   printf("version: %s\n", sr->version().c_str());
   sr.reset();

@@ -3,7 +3,7 @@
 /*!
  * @file stereo.h
  * Stereoscopic 3D output: renders the scene once per eye and presents the pair, either woven for a
- * glasses-free LeiaSR display or as plain side-by-side.
+ * glasses-free LeiaSR display, side-by-side, or for red/cyan glasses.
  */
 
 #include <memory>
@@ -11,11 +11,11 @@
 
 #include "common/math/Vector.h"
 
+#include "SDL3/SDL.h"
 #include "game/graphics/opengl_renderer/leiasr_legacy.h"
 #include "game/graphics/pipelines/opengl.h"
 #include "game/settings/settings.h"
 
-struct SDL_Window;
 struct GoalBackgroundCameraData;
 
 namespace stereo {
@@ -30,23 +30,31 @@ struct Projection {
   float a = 0;
   float b = 0;
   float w_per_meter = 0;
+  float tan_x = 0;  // of the angle from the middle of the view to its side
 };
 
 Projection projection_from_camera(const GoalBackgroundCameraData& camera);
 
+// The contents of the ub_stereo uniform block
+struct ShaderParams {
+  // x: multiplies clip w, y: multiplies clip z. Both are added to clip x.
+  // z: zoom, w: shift of 2D things
+  math::Vector4f horizontal = {0.f, 0.f, 1.f, 0.f};
+  // x and y: the same, for clip y. z: 1 if everything is 2D
+  math::Vector4f vertical = {0.f, 0.f, 1.f, 0.f};
+};
+
 /*!
  * Compute the values used by stereo_scene and stereo_screen in the vertex shaders.
- * eye is -1 for left, 1 for right. separation is the shift of infinitely far objects in NDC, and
- * convergence is the distance, in meters, that appears to be on the surface of the screen.
- *  x: multiplies clip w, y: multiplies clip z, z: vertical zoom,
- *  w: horizontal zoom, which hides the edge that would be uncovered by the shift.
- * keep_proportions uses the same zoom vertically. If not, things are stretched horizontally.
+ * shift_x and shift_y are the shift of infinitely far objects in NDC, and convergence is the
+ * distance, in meters, that appears to be on the surface of the screen. zoom is for both
+ * directions.
  */
-math::Vector4f shader_params(const Projection& proj,
-                             float eye,
-                             float separation,
-                             float convergence,
-                             bool keep_proportions);
+ShaderParams shader_params(const Projection& proj,
+                           float shift_x,
+                           float shift_y,
+                           float convergence,
+                           float zoom);
 
 // GLSL inserted in vertex shaders which use stereo.
 extern const char* const SHADER_SOURCE;
@@ -67,6 +75,13 @@ class StereoOutput {
   void set_scene_shift(bool enable);
   // Remember the projection used by the game.
   void set_projection(const GoalBackgroundCameraData& camera);
+  // How much further than the game's own view the eyes can see at the place of this sphere. All in
+  // the game's units.
+  float extra_view_radius(const math::Vector4f& sphere) const {
+    return m_view_slope == 0.f
+               ? 0.f
+               : m_view_slope * ((sphere.xyz() - m_camera_pos).length() + m_view_convergence);
+  }
   // Call after an eye was drawn, with the framebuffer it was drawn to. Used to find out how far
   // away things are, for the automatic convergence.
   void capture_depth(GLuint fbo, int w, int h, bool multisampled);
@@ -80,22 +95,40 @@ class StereoOutput {
   // where the current eye's finished image should go
   GLuint output_fbo() const { return m_active ? m_fbo : 0; }
   int output_x() const { return m_active ? m_eye * m_width : 0; }
+  // the size of the image with both eyes
+  int pair_width() const { return m_width * 2; }
+  int pair_height() const { return m_height; }
 
   const std::string& status() const { return m_status; }
   // details for a bug report
-  const std::string& report() const { return m_report; }
+  std::string report() const;
   void retry_leiasr();
 
   // for the keys
   void toggle();
-  void change_separation(float amount);
+  void change_depth(int steps);
+  void request_screenshot();
+  bool take_screenshot_request();
+  void set_message(const std::string& text, int ms = 2000);
+  // Hold R3 and press the d-pad. Returns true if the game shouldn't get this event.
+  bool handle_controller_event(const SDL_Event& event);
   // what a key did, shown for a short time. Empty if there is nothing to show.
   std::string message() const;
   // the convergence that is being used, in meters
   float convergence() const { return m_convergence; }
+  // the separation that is being used
+  float separation() const;
+  bool is_limited() const;  // the scale can't be kept, because the separation would be too high
+  bool has_head_tracking() const { return m_active && leiasr_running(); }
+  bool sees_eyes() const { return m_head_found; }
+  bool has_ghosting_control() const { return m_sr_weaver && m_ghosting_error.empty(); }
+
+  // shown instead of, or on top of the game, by the setup
+  enum class TestPicture { NONE, EYES, HUD };
+  void set_test_picture(TestPicture picture) { m_test_picture = picture; }
 
  private:
-  void upload_params(const math::Vector4f& params);
+  void upload_params(const ShaderParams& params);
   bool update_target(int w, int h);
   bool init_leiasr();
   bool init_legacy_leiasr(void* window);
@@ -106,7 +139,13 @@ class StereoOutput {
   void blit_side_by_side();
   void update_convergence();
   void read_depth();
-  void set_message(const std::string& text);
+  void clear_depth_fence();
+  void update_head();
+  bool get_eyes(math::Vector3f& left, math::Vector3f& right);
+  float steady_separation() const;
+  void apply_ghosting();
+  void draw_test_picture();
+  void draw_anaglyph();
 
   SDL_Window* m_window = nullptr;
   bool m_active = false;
@@ -142,7 +181,37 @@ class StereoOutput {
   float m_convergence = 5.f;
   float m_convergence_target = 0.f;  // 0 if not known yet
   bool m_was_auto = false;
+  bool m_convergence_snap = false;  // use the next target immediately
   u64 m_convergence_time = 0;
+
+  // the game's camera, in the game's units
+  math::Vector3f m_camera_pos = math::Vector3f::zero();
+  math::Vector3f m_camera_dir = math::Vector3f::zero();
+  float m_view_slope = 0.f;  // see extra_view_radius
+  float m_view_convergence = 0.f;
+
+  // Head tracking. In units of half the distance between the eyes, x to the right and y up.
+  math::Vector2f m_head_center = math::Vector2f::zero();
+  math::Vector2f m_head = math::Vector2f::zero();
+  bool m_head_started = false;
+  bool m_head_found = false;
+  u64 m_head_time = 0;
+
+  // what LeiaSR uses to reduce ghosting, if we don't change it
+  bool m_ghosting_read = false;
+  bool m_ghosting_changed = false;
+  int m_ghosting_mode = 0;
+  float m_ghosting_fixed = 0.f;
+  float m_ghosting_moving = 0.f;
+  std::string m_ghosting_error;
+
+  TestPicture m_test_picture = TestPicture::NONE;
+  bool m_want_screenshot = false;
+  bool m_shown_hint = false;
+  bool m_shortcut_held = false;
+  u32 m_shortcut_buttons = 0;  // pressed for a shortcut, so the game must not see their release
+  GLuint m_anaglyph_program = 0;
+  GLuint m_anaglyph_vao = 0;
 
   std::string m_message;
   u64 m_message_end = 0;

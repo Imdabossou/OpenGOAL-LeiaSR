@@ -5,8 +5,8 @@
 #include "common/util/os.h"
 #include "common/util/simd_util.h"
 
-#include "game/graphics/opengl_renderer/stereo.h"
 #include "game/graphics/opengl_renderer/BucketRenderer.h"
+#include "game/graphics/opengl_renderer/stereo.h"
 #include "game/graphics/pipelines/opengl.h"
 
 DoubleDraw setup_opengl_from_draw_mode(DrawMode mode, u32 tex_unit, bool mipmap) {
@@ -491,8 +491,9 @@ bool sphere_in_view_ref(const math::Vector4f& sphere, const math::Vector4f* plan
   math::Vector4f acc =
       planes[0] * sphere.x() + planes[1] * sphere.y() + planes[2] * sphere.z() - planes[3];
 
-  return acc.x() > -sphere.w() && acc.y() > -sphere.w() && acc.z() > -sphere.w() &&
-         acc.w() > -sphere.w();
+  // in stereoscopic 3D, each eye sees a bit more than the game's camera.
+  const float radius = sphere.w() + stereo::g_output.extra_view_radius(sphere);
+  return acc.x() > -radius && acc.y() > -radius && acc.z() > -radius && acc.w() > -radius;
 }
 
 // this isn't super efficient, but we spend so little time here it's not worth it to go faster.

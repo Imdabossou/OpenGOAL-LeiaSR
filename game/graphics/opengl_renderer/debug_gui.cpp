@@ -7,7 +7,7 @@
 
 #include "game/graphics/display.h"
 #include "game/graphics/gfx.h"
-#include "game/graphics/opengl_renderer/stereo.h"
+#include "game/graphics/opengl_renderer/stereo_menu.h"
 #include "game/graphics/screenshot.h"
 #include "game/overlord/jak3/dma.h"
 #include "game/system/hid/sdl_util.h"
@@ -101,6 +101,7 @@ void OpenGlDebugGui::finish_frame() {
 }
 
 void OpenGlDebugGui::draw(const DmaStats& dma_stats) {
+  stereo::draw_setup();
   if (ImGui::BeginMainMenuBar()) {
     if (ImGui::BeginMenu("Debugging")) {
       ImGui::MenuItem("Frame Time Plot", nullptr, &m_draw_frame_time);
@@ -192,51 +193,7 @@ void OpenGlDebugGui::draw(const DmaStats& dma_stats) {
       // Stereoscopic 3D
       ImGui::Separator();
       if (ImGui::TreeNode("Stereoscopic 3D")) {
-        auto& settings = Gfx::g_debug_settings;
-        int mode = static_cast<int>(settings.stereo_mode);
-        if (ImGui::Combo("Mode", &mode, "Off\0LeiaSR (glasses-free)\0Side-by-Side\0")) {
-          settings.stereo_mode = static_cast<stereo::Mode>(mode);
-        }
-        ImGui::SliderFloat("Depth", &settings.stereo_separation, 0.f,
-                           settings.MAX_STEREO_SEPARATION, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-        for (const auto& [name, depth] : std::initializer_list<std::pair<const char*, float>>{
-                 {"Subtle", 0.01f},
-                 {"Normal", settings.DEFAULT_STEREO_SEPARATION},
-                 {"Strong", 0.04f}}) {
-          if (ImGui::Button(name)) {
-            settings.stereo_separation = depth;
-          }
-          ImGui::SameLine();
-        }
-        ImGui::TextUnformatted("Depth presets");
-        ImGui::Checkbox("Automatic Screen Distance", &settings.stereo_auto_convergence);
-        ImGui::BeginDisabled(settings.stereo_auto_convergence);
-        float automatic = stereo::g_output.convergence();
-        ImGui::SliderFloat(
-            "Screen Distance (m)",
-            settings.stereo_auto_convergence ? &automatic : &settings.stereo_convergence,
-            settings.MIN_STEREO_CONVERGENCE, settings.MAX_STEREO_CONVERGENCE, "%.1f",
-            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        ImGui::EndDisabled();
-        ImGui::Checkbox("Keep Proportions", &settings.stereo_keep_proportions);
-        if (ImGui::Button("Reset 3D Settings")) {
-          const game_settings::DebugSettings defaults;
-          settings.stereo_separation = defaults.stereo_separation;
-          settings.stereo_convergence = defaults.stereo_convergence;
-          settings.stereo_auto_convergence = defaults.stereo_auto_convergence;
-          settings.stereo_keep_proportions = defaults.stereo_keep_proportions;
-        }
-        ImGui::TextUnformatted("Keys: F6 3D on/off, F7 less depth, F8 more depth");
-        ImGui::TextUnformatted(stereo::g_output.status().c_str());
-        if (settings.stereo_mode == stereo::Mode::LEIASR) {
-          if (ImGui::Button("Reconnect LeiaSR")) {
-            stereo::g_output.retry_leiasr();
-          }
-          ImGui::SameLine();
-          if (ImGui::Button("Copy Report")) {
-            ImGui::SetClipboardText(stereo::g_output.report().c_str());
-          }
-        }
+        stereo::draw_menu();
         ImGui::TreePop();
       }
 

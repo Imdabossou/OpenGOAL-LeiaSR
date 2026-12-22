@@ -79,6 +79,7 @@ set(RUNTIME_SOURCE
         graphics/opengl_renderer/OpenGLRenderer.cpp
         graphics/opengl_renderer/leiasr_legacy.cpp
         graphics/opengl_renderer/stereo.cpp
+        graphics/opengl_renderer/stereo_menu.cpp
         graphics/opengl_renderer/Profiler.cpp
         graphics/opengl_renderer/ProgressRenderer.cpp
         graphics/opengl_renderer/SkyViewportRenderer.cpp

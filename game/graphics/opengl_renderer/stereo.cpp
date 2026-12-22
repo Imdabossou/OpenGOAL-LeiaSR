@@ -32,7 +32,8 @@ StereoOutput g_output;
 // clip z and w, so it is exact, is interpolated properly, and is the same for all renderers.
 const char* const SHADER_SOURCE = R"(
 layout (std140) uniform ub_stereo {
-  vec4 stereo_params;
+  vec4 stereo_horizontal;
+  vec4 stereo_vertical;
 };
 
 // The game uses depths up to 16760631 for the scene (see update-math-camera), and larger ones to
@@ -41,14 +42,23 @@ const float STEREO_MAX_SCENE_Z = 16761000.0 / 8388608.0 - 1.0;
 
 // for vertices in the scene
 vec4 stereo_scene(vec4 pos) {
-  pos.x = pos.x * stereo_params.w + pos.w * stereo_params.x + pos.z * stereo_params.y;
-  pos.y *= stereo_params.z;
+  pos.x = pos.x * stereo_horizontal.z + pos.w * stereo_horizontal.x + pos.z * stereo_horizontal.y;
+  pos.y = pos.y * stereo_horizontal.z + pos.w * stereo_vertical.x + pos.z * stereo_vertical.y;
+  return pos;
+}
+
+// for vertices of the HUD and menus. The sides of things that fill the screen have to stay there.
+vec4 stereo_flat(vec4 pos) {
+  if (abs(pos.x) < 0.995 * pos.w) {
+    pos.x += pos.w * stereo_horizontal.w;
+  }
   return pos;
 }
 
 // for vertices which the game has transformed. These may also be 2D things, drawn at the near plane.
 vec4 stereo_screen(vec4 pos) {
-  return pos.z > STEREO_MAX_SCENE_Z * pos.w ? pos : stereo_scene(pos);
+  return stereo_vertical.z != 0.0 || pos.z > STEREO_MAX_SCENE_Z * pos.w ? stereo_flat(pos)
+                                                                      : stereo_scene(pos);
 }
 
 // for texture coordinates which refer to a point on the screen, drawn by a vertex at pos.
@@ -56,9 +66,11 @@ float stereo_screen_u(float u, vec4 pos) {
   return stereo_scene(vec4(u * 2.0 - 1.0, 0.0, pos.z / pos.w, 1.0)).x * 0.5 + 0.5;
 }
 
-// the same, for the vertical one. center is the value of v at the middle of the screen.
-float stereo_screen_v(float v, float center) {
-  return v + (v - center) * (stereo_params.z - 1.0);
+// The same, for the vertical one. It goes from 0 to 2 * half_size, which is negative if v is measured
+// from the top.
+float stereo_screen_v(float v, float half_size, vec4 pos) {
+  float y = (v - abs(half_size)) / half_size;
+  return stereo_scene(vec4(0.0, y, pos.z / pos.w, 1.0)).y * half_size + abs(half_size);
 }
 )";
 
@@ -67,7 +79,18 @@ constexpr float METER = 4096.f;
 constexpr float DEPTH_SCALE = 8388608.f;
 // see STEREO_MAX_SCENE_Z
 constexpr float MAX_SCENE_Z = 16761000.f / DEPTH_SCALE - 1.f;
-constexpr math::Vector4f FLAT_PARAMS(0.f, 0.f, 1.f, 1.f);
+const ShaderParams FLAT_PARAMS;
+// half of the width of a 16:9 view, one meter away
+constexpr float DEFAULT_TAN_X = 0.8332f;
+// the largest shift from moving the head
+constexpr float MAX_HEAD_SHIFT = 0.04f;
+
+// The scale of the world which gives this separation
+float scale_to_separation(float scale, float convergence, float tan_x) {
+  using S = game_settings::DebugSettings;
+  return S::DEFAULT_STEREO_SEPARATION * (S::DEFAULT_STEREO_CONVERGENCE / convergence) *
+         (DEFAULT_TAN_X / tan_x) / scale;
+}
 }  // namespace
 
 Projection projection_from_camera(const GoalBackgroundCameraData& camera) {
@@ -82,22 +105,29 @@ Projection projection_from_camera(const GoalBackgroundCameraData& camera) {
              (camera.hvdf_off.z() / DEPTH_SCALE - 1.f);
   result.b = -fog * camera.perspective[3][2] / DEPTH_SCALE;
   result.w_per_meter = std::abs(pzw) * METER;
+  // the shaders divide x by 256
+  result.tan_x = std::abs(256.f * pzw / (fog * camera.perspective[0][0]));
+  if (!std::isfinite(result.tan_x) || result.tan_x < 1e-3f) {
+    result.tan_x = DEFAULT_TAN_X;
+  }
   result.valid = std::isfinite(result.a) && std::isfinite(result.b) && result.b != 0.f;
   return result;
 }
 
-math::Vector4f shader_params(const Projection& proj,
-                             float eye,
-                             float separation,
-                             float convergence,
-                             bool keep_proportions) {
-  if (!proj.valid) {
-    return FLAT_PARAMS;
+ShaderParams shader_params(const Projection& proj,
+                           float shift_x,
+                           float shift_y,
+                           float convergence,
+                           float zoom) {
+  ShaderParams result;
+  if (proj.valid) {
+    // shift * (1 - convergence_w / w), with 1 / w = (ndc_z - a) / b
+    const float scale = convergence * proj.w_per_meter / proj.b;
+    const float by_w = 1.f + scale * proj.a;
+    result.horizontal = math::Vector4f(shift_x * by_w, -shift_x * scale, zoom, 0.f);
+    result.vertical = math::Vector4f(shift_y * by_w, -shift_y * scale, 0.f, 0.f);
   }
-  // shift = eye * separation * (1 - convergence_w / w), with 1 / w = (ndc_z - a) / b
-  const float scale = convergence * proj.w_per_meter / proj.b;
-  return math::Vector4f(eye * separation * (1.f + scale * proj.a), -eye * separation * scale,
-                        keep_proportions ? 1.f + separation : 1.f, 1.f + separation);
+  return result;
 }
 
 bool StereoOutput::update_target(int w, int h) {
@@ -129,12 +159,12 @@ bool StereoOutput::update_target(int w, int h) {
   return true;
 }
 
-void StereoOutput::upload_params(const math::Vector4f& params) {
+void StereoOutput::upload_params(const ShaderParams& params) {
   if (!m_ubo) {
     glGenBuffers(1, &m_ubo);
   }
   glBindBuffer(GL_UNIFORM_BUFFER, m_ubo);
-  glBufferData(GL_UNIFORM_BUFFER, sizeof(params), params.data(), GL_STREAM_DRAW);
+  glBufferData(GL_UNIFORM_BUFFER, sizeof(params), &params, GL_STREAM_DRAW);
   glBindBuffer(GL_UNIFORM_BUFFER, 0);
   glBindBufferBase(GL_UNIFORM_BUFFER, UNIFORM_BINDING, m_ubo);
 }
@@ -162,14 +192,23 @@ bool StereoOutput::begin_frame(int window_w, int window_h, bool allow) {
       ready = !m_sr_failed && (leiasr_running() || init_leiasr());
     } else {
       m_sr_failed = false;
-      m_status = "Side-by-side";
+      m_status = mode == Mode::ANAGLYPH ? "Red/cyan glasses" : "Side-by-side";
     }
     m_active = ready && update_target(window_w, window_h);
   }
 
   update_convergence();
+  update_head();
 
+  m_view_slope = 0.f;
   if (m_active) {
+    const auto& settings = Gfx::g_debug_settings;
+    m_view_slope = separation() + (settings.stereo_head_tracking ? MAX_HEAD_SHIFT : 0.f);
+    m_view_convergence = m_convergence * METER;
+    if (!settings.stereo_setup_done && !m_shown_hint) {
+      m_shown_hint = true;
+      set_message("New: press Left Alt, then Settings > Stereoscopic 3D > Quick Setup", 8000);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDisable(GL_SCISSOR_TEST);
@@ -195,15 +234,62 @@ void StereoOutput::set_scene_shift(bool enable) {
   }
   m_shift_enabled = enable;
   const auto& settings = Gfx::g_debug_settings;
-  upload_params(enable ? shader_params(m_projection, m_eye == 0 ? -1.f : 1.f,
-                                       settings.stereo_separation, m_convergence,
-                                       settings.stereo_keep_proportions)
-                       : FLAT_PARAMS);
+  const float eye = m_eye == 0 ? -1.f : 1.f;
+  ShaderParams params;
+  if (enable) {
+    // Moving the head by half the distance between the eyes is the same as looking with one of
+    // them.
+    const float shift = separation();
+    auto head_shift = [&](float head) {
+      return MAX_HEAD_SHIFT *
+             std::tanh(shift * settings.stereo_head_strength * head / MAX_HEAD_SHIFT);
+    };
+    const float aspect = (float)m_width / (float)m_height;
+    params = shader_params(m_projection, eye * shift + head_shift(m_head.x()),
+                           head_shift(m_head.y()) * aspect, m_convergence,
+                           settings.stereo_hide_edges ? 1.f + m_view_slope : 1.f);
+  } else {
+    params.vertical.z() = 1.f;
+  }
+  params.horizontal.w() = eye * settings.stereo_hud_depth;
+  upload_params(params);
+}
+
+float StereoOutput::steady_separation() const {
+  return scale_to_separation(Gfx::g_debug_settings.stereo_scale, m_convergence,
+                             m_projection.valid ? m_projection.tan_x : DEFAULT_TAN_X);
+}
+
+float StereoOutput::separation() const {
+  const auto& settings = Gfx::g_debug_settings;
+  return settings.stereo_steady_scale ? std::min(steady_separation(), settings.stereo_limit)
+                                      : settings.stereo_separation;
+}
+
+bool StereoOutput::is_limited() const {
+  const auto& settings = Gfx::g_debug_settings;
+  return settings.stereo_steady_scale && steady_separation() > settings.stereo_limit;
 }
 
 void StereoOutput::set_projection(const GoalBackgroundCameraData& camera) {
   // Used starting with the next eye or bucket. The projection only changes when the game zooms.
   const auto proj = projection_from_camera(camera);
+  if (m_eye == 0 || !m_active) {
+    // A camera that moves this much in a single frame is a cut to another one. Then the distance to
+    // the screen should also jump, and a picture from before the cut must not be used for it.
+    const auto pos = camera.trans.xyz();
+    const math::Vector3f dir(camera.rot[0][2], camera.rot[1][2], camera.rot[2][2]);
+    const bool is_cut =
+        (pos - m_camera_pos).length() > 5.f * METER ||
+        dir.dot(m_camera_dir) < 0.8f * dir.length() ||
+        (proj.valid && m_projection.valid && std::abs(proj.tan_x / m_projection.tan_x - 1.f) > .3f);
+    m_camera_pos = pos;
+    m_camera_dir = dir.length() > 0.f ? dir / dir.length() : dir;
+    if (is_cut) {
+      clear_depth_fence();
+      m_convergence_snap = true;
+    }
+  }
   if (proj.valid) {
     m_projection = proj;
   }
@@ -309,13 +395,36 @@ void StereoOutput::read_depth() {
   if (distances.size() < depth.size() / 20) {
     return;  // a menu, a video, or the sky. Keep the last one.
   }
-  // the nearest things, without small ones
-  const auto near_it = distances.begin() + distances.size() / 10;
+  // The nearest things. Skipping a larger part of them means that more is in front of the screen.
+  float skip = 0.01f, factor = 0.9f;
+  switch (Gfx::g_debug_settings.stereo_pop_out) {
+    case game_settings::StereoPopOut::LITTLE:
+      skip = 0.03f;
+      factor = 1.f;
+      break;
+    case game_settings::StereoPopOut::MORE:
+      skip = 0.1f;
+      factor = 1.2f;
+      break;
+    default:
+      break;
+  }
+  const auto near_it = distances.begin() + (size_t)(distances.size() * skip);
   std::nth_element(distances.begin(), near_it, distances.end());
-  // They come out of the screen a bit, and most of the scene is behind it.
   m_convergence_target =
-      std::clamp(*near_it * 1.2f, game_settings::DebugSettings::MIN_STEREO_CONVERGENCE,
+      std::clamp(*near_it * factor, game_settings::DebugSettings::MIN_STEREO_CONVERGENCE,
                  game_settings::DebugSettings::MAX_STEREO_CONVERGENCE);
+  if (m_convergence_snap) {
+    m_convergence_snap = false;
+    m_convergence = m_convergence_target;
+  }
+}
+
+void StereoOutput::clear_depth_fence() {
+  if (m_depth_fence) {
+    glDeleteSync(m_depth_fence);
+    m_depth_fence = nullptr;
+  }
 }
 
 void StereoOutput::update_convergence() {
@@ -324,8 +433,8 @@ void StereoOutput::update_convergence() {
   const float seconds = std::min<u64>(now - m_convergence_time, 100) / 1000.f;
   m_convergence_time = now;
 
-  read_depth();
   if (!settings.stereo_auto_convergence) {
+    clear_depth_fence();
     m_convergence = settings.stereo_convergence;
     m_was_auto = false;
     return;
@@ -333,6 +442,14 @@ void StereoOutput::update_convergence() {
   if (!m_was_auto) {
     m_was_auto = true;
     m_convergence_target = 0.f;  // may be from a long time ago
+    m_convergence_snap = true;
+  }
+  if (m_active) {
+    read_depth();
+  } else {
+    // whatever is on the screen when 3D is turned on again is new
+    clear_depth_fence();
+    m_convergence_snap = true;
   }
   if (m_convergence_target <= 0.f) {
     return;
@@ -343,6 +460,42 @@ void StereoOutput::update_convergence() {
   m_convergence *= std::exp(change * (1.f - std::exp(-seconds / time)));
 }
 
+// Find out where the player's head is, compared to where it usually is.
+void StereoOutput::update_head() {
+  const u64 now = SDL_GetTicks();
+  const float seconds = std::min<u64>(now - m_head_time, 100) / 1000.f;
+  m_head_time = now;
+
+  math::Vector2f target = math::Vector2f::zero();
+  m_head_found = false;
+  if (!m_active || !Gfx::g_debug_settings.stereo_head_tracking) {
+    m_head_started = false;
+    m_head = target;
+    return;
+  }
+  math::Vector3f left, right;
+  if (get_eyes(left, right)) {
+    const float half_distance = (right - left).length() / 2.f;
+    const auto middle = (left + right) / 2.f;
+    const math::Vector2f head(middle.x() / half_distance, middle.y() / half_distance);
+    if (half_distance > 1e-3f && std::isfinite(head.x()) && std::isfinite(head.y())) {
+      m_head_found = true;
+      if (!m_head_started) {
+        m_head_started = true;
+        m_head_center = head;
+      }
+      // slowly get used to another way of sitting
+      m_head_center += (head - m_head_center) * (1.f - std::exp(-seconds / 20.f));
+      target = head - m_head_center;
+    }
+  }
+  // Smooth when the head is still, and quick when it moves. If it's lost, return to the middle.
+  const auto change = target - m_head;
+  const float speed = std::min(change.length() / 0.5f, 1.f);
+  const float time = m_head_found ? 0.12f + (0.03f - 0.12f) * speed : 0.5f;
+  m_head += change * (1.f - std::exp(-seconds / time));
+}
+
 void StereoOutput::toggle() {
   auto& settings = Gfx::g_debug_settings;
   const bool enable = settings.stereo_mode == Mode::OFF;
@@ -350,17 +503,97 @@ void StereoOutput::toggle() {
   set_message(enable ? "3D on" : "3D off");
 }
 
-void StereoOutput::change_separation(float amount) {
+void StereoOutput::change_depth(int steps) {
   auto& settings = Gfx::g_debug_settings;
-  settings.stereo_separation =
-      std::clamp(settings.stereo_separation + amount, 0.f, settings.MAX_STEREO_SEPARATION);
-  set_message(fmt::format("3D depth: {:.3f}{}", settings.stereo_separation,
-                          settings.stereo_mode == Mode::OFF ? " (3D is off)" : ""));
+  const char* off = settings.stereo_mode == Mode::OFF ? " (3D is off)" : "";
+  if (settings.stereo_steady_scale) {
+    settings.stereo_scale = std::clamp(settings.stereo_scale * std::pow(1.1f, (float)-steps),
+                                       settings.MIN_STEREO_SCALE, settings.MAX_STEREO_SCALE);
+    set_message(fmt::format("{} depth, world scale {:.2f}{}{}", steps > 0 ? "More" : "Less",
+                            settings.stereo_scale, is_limited() ? " (at the depth limit)" : "",
+                            off));
+  } else {
+    settings.stereo_separation =
+        std::clamp(settings.stereo_separation + .002f * steps, 0.f, settings.MAX_STEREO_SEPARATION);
+    set_message(fmt::format("3D depth: {:.3f}{}", settings.stereo_separation, off));
+  }
 }
 
-void StereoOutput::set_message(const std::string& text) {
+void StereoOutput::request_screenshot() {
+  m_want_screenshot = m_active;
+  if (!m_active) {
+    set_message("Turn 3D on to take a 3D screenshot");
+  }
+}
+
+bool StereoOutput::take_screenshot_request() {
+  const bool result = m_want_screenshot && m_active;
+  m_want_screenshot = false;
+  return result;
+}
+
+bool StereoOutput::handle_controller_event(const SDL_Event& event) {
+  if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+    m_shortcut_held = false;
+    m_shortcut_buttons = 0;
+  }
+  if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) {
+    return false;
+  }
+  const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+  const auto button = event.gbutton.button;
+  if (button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
+    m_shortcut_held = down;
+    return false;
+  }
+  if (button < SDL_GAMEPAD_BUTTON_DPAD_UP || button > SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
+    return false;
+  }
+  const u32 bit = 1u << button;
+  if (!down) {
+    const bool ours = m_shortcut_buttons & bit;
+    m_shortcut_buttons &= ~bit;
+    return ours;
+  }
+  if (!m_shortcut_held || !Gfx::g_debug_settings.stereo_controller) {
+    return false;
+  }
+  m_shortcut_buttons |= bit;
+  switch (button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP:
+      change_depth(1);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+      change_depth(-1);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+      toggle();
+      break;
+    default:
+      request_screenshot();
+      break;
+  }
+  return true;
+}
+
+void StereoOutput::set_message(const std::string& text, int ms) {
   m_message = text;
-  m_message_end = SDL_GetTicks() + 2000;
+  m_message_end = SDL_GetTicks() + ms;
+}
+
+std::string StereoOutput::report() const {
+  const auto& s = Gfx::g_debug_settings;
+  return fmt::format(
+      "{}\n3D: depth {:.4f}{}, steady scale {}, scale {:.2f}, limit {:.3f}, screen at {:.1f} m, "
+      "automatic {}, pop-out {}, hide edges {}, HUD {:.3f}\n"
+      "Head tracking: {}, sees eyes {}, strength {:.2f}, position {:.2f} {:.2f}\n"
+      "Ghosting: setting {}, strength {:.2f}, from LeiaSR: mode {}, {:.4f}, {:.4f} {}",
+      m_report, separation(), is_limited() ? " (limited)" : "", s.stereo_steady_scale,
+      s.stereo_scale, s.stereo_limit, m_convergence, s.stereo_auto_convergence,
+      (int)s.stereo_pop_out, s.stereo_hide_edges, s.stereo_hud_depth, s.stereo_head_tracking,
+      m_head_found, s.stereo_head_strength, m_head.x(), m_head.y(), (int)s.stereo_ghosting,
+      s.stereo_ghosting_strength, m_ghosting_mode, m_ghosting_fixed, m_ghosting_moving,
+      m_ghosting_error);
 }
 
 std::string StereoOutput::message() const {
@@ -372,19 +605,165 @@ void StereoOutput::present() {
     return;
   }
   upload_params(FLAT_PARAMS);
+  draw_test_picture();
   if (leiasr_running()) {
     weave();
+  } else if (Gfx::g_debug_settings.stereo_mode == Mode::ANAGLYPH) {
+    draw_anaglyph();
   } else {
     blit_side_by_side();
   }
+}
+
+void StereoOutput::draw_test_picture() {
+  if (m_test_picture == TestPicture::NONE) {
+    return;
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glEnable(GL_SCISSOR_TEST);
+  constexpr int BOTH = -1;
+  // sizes are a part of the screen, from the bottom left. depth is positive behind the screen.
+  auto rect = [&](int only_eye, float x, float y, float w, float h, float depth, int rgb) {
+    for (int eye = 0; eye < 2; eye++) {
+      if (only_eye != BOTH && only_eye != eye) {
+        continue;
+      }
+      const float shift = (eye == 0 ? -.5f : .5f) * depth;
+      const int x0 = std::clamp((int)((x + shift) * m_width), 0, m_width);
+      const int x1 = std::clamp((int)((x + w + shift) * m_width), 0, m_width);
+      glScissor(eye * m_width + x0, (int)(y * m_height), x1 - x0, (int)(h * m_height));
+      glClearColor((rgb >> 16) / 255.f, (rgb >> 8 & 255) / 255.f, (rgb & 255) / 255.f, 1.f);
+      glClear(GL_COLOR_BUFFER_BIT);
+    }
+  };
+  if (m_test_picture == TestPicture::EYES) {
+    rect(BOTH, 0, 0, 1, 1, 0, 0x20242c);
+    // for only one eye
+    rect(0, .08f, .62f, .16f, .28f, 0, 0x30c050);
+    rect(1, .76f, .62f, .16f, .28f, 0, 0xc040c0);
+    // for both: behind the screen, on it, and in front
+    rect(BOTH, .14f, .1f, .16f, .28f, .02f, 0x4080e0);
+    rect(BOTH, .42f, .1f, .16f, .28f, 0, 0xe0e0e0);
+    rect(BOTH, .70f, .1f, .16f, .28f, -.02f, 0xf09030);
+  } else {
+    // something like a HUD
+    const float depth = Gfx::g_debug_settings.stereo_hud_depth;
+    for (int i = 0; i < 5; i++) {
+      rect(BOTH, .06f + i * .05f, .84f, .04f, .07f, depth, 0x101010);
+      rect(BOTH, .065f + i * .05f, .85f, .03f, .05f, depth, i < 3 ? 0xf0c030 : 0x606060);
+    }
+  }
+  glDisable(GL_SCISSOR_TEST);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+namespace {
+// Restores the state that the renderers expect
+class ScopedPresentState {
+ public:
+  ScopedPresentState(int w, int h) {
+    for (int i = 0; i < 4; i++) {
+      m_enabled[i] = glIsEnabled(CAPS[i]);
+    }
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &m_depth_mask);
+    glGetIntegerv(GL_DEPTH_FUNC, &m_depth_func);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, w, h);
+    glDisable(GL_SCISSOR_TEST);
+    for (auto cap : CAPS) {
+      glDisable(cap);
+    }
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  }
+  ~ScopedPresentState() {
+    for (int i = 0; i < 4; i++) {
+      m_enabled[i] ? glEnable(CAPS[i]) : glDisable(CAPS[i]);
+    }
+    glDepthMask(m_depth_mask);
+    glDepthFunc(m_depth_func);
+    glDisable(GL_SCISSOR_TEST);
+    glUseProgram(0);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindSampler(0, 0);
+  }
+
+ private:
+  static constexpr GLenum CAPS[4] = {GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_STENCIL_TEST};
+  GLboolean m_enabled[4];
+  GLboolean m_depth_mask = GL_TRUE;
+  GLint m_depth_func = GL_GEQUAL;
+};
+}  // namespace
+
+// For glasses with a red filter on the left eye, and a cyan one on the right.
+void StereoOutput::draw_anaglyph() {
+  ScopedPresentState state(m_width, m_height);
+  if (!m_anaglyph_program) {
+    const char* vert = R"(#version 410 core
+out vec2 uv;
+void main() {
+  uv = vec2(gl_VertexID == 1 ? 2.0 : 0.0, gl_VertexID == 2 ? 2.0 : 0.0);
+  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+    // Eric Dubois' matrices, which have less ghosting than using the color channels directly
+    const char* frag = R"(#version 410 core
+in vec2 uv;
+out vec4 color;
+uniform sampler2D tex;
+uniform float swap;
+const mat3 LEFT = mat3(0.4561, -0.0401, -0.0152, 0.5005, -0.0378, -0.0206, 0.1764, -0.0158, -0.0055);
+const mat3 RIGHT = mat3(-0.0435, 0.3785, -0.0722, -0.0879, 0.7336, -0.1130, -0.0016, -0.0185, 1.2264);
+void main() {
+  vec3 a = texture(tex, vec2(uv.x * 0.5 + swap * 0.5, uv.y)).rgb;
+  vec3 b = texture(tex, vec2(uv.x * 0.5 + 0.5 - swap * 0.5, uv.y)).rgb;
+  color = vec4(clamp(LEFT * a + RIGHT * b, 0.0, 1.0), 1.0);
+}
+)";
+    m_anaglyph_program = glCreateProgram();
+    for (auto [type, source] :
+         {std::pair(GL_VERTEX_SHADER, vert), std::pair(GL_FRAGMENT_SHADER, frag)}) {
+      const GLuint shader = glCreateShader(type);
+      glShaderSource(shader, 1, &source, nullptr);
+      glCompileShader(shader);
+      glAttachShader(m_anaglyph_program, shader);
+      glDeleteShader(shader);
+    }
+    glLinkProgram(m_anaglyph_program);
+    GLint ok = 0;
+    glGetProgramiv(m_anaglyph_program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+      lg::error("[stereo] the shader for red/cyan glasses didn't compile");
+    }
+    glGenVertexArrays(1, &m_anaglyph_vao);
+  }
+  glUseProgram(m_anaglyph_program);
+  glUniform1i(glGetUniformLocation(m_anaglyph_program, "tex"), 0);
+  glUniform1f(glGetUniformLocation(m_anaglyph_program, "swap"),
+              Gfx::g_debug_settings.stereo_swap_eyes ? 1.f : 0.f);
+  glActiveTexture(GL_TEXTURE0);
+  glBindSampler(0, 0);
+  glBindTexture(GL_TEXTURE_2D, m_tex);
+  glBindVertexArray(m_anaglyph_vao);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
 void StereoOutput::blit_side_by_side() {
   glBindFramebuffer(GL_READ_FRAMEBUFFER, m_fbo);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
   glDisable(GL_SCISSOR_TEST);
-  glBlitFramebuffer(0, 0, m_width * 2, m_height, 0, 0, m_width, m_height, GL_COLOR_BUFFER_BIT,
-                    GL_LINEAR);
+  const int swap = Gfx::g_debug_settings.stereo_swap_eyes ? 1 : 0;
+  const int half = m_width / 2;
+  for (int side = 0; side < 2; side++) {
+    const int from = (side ^ swap) * m_width;
+    glBlitFramebuffer(from, 0, from + m_width, m_height, side * half, 0, side ? m_width : half,
+                      m_height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -397,10 +776,12 @@ void StereoOutput::shutdown() {
   if (m_ubo) {
     glDeleteBuffers(1, &m_ubo);
   }
-  if (m_depth_fence) {
-    glDeleteSync(m_depth_fence);
-    m_depth_fence = nullptr;
+  if (m_anaglyph_program) {
+    glDeleteProgram(m_anaglyph_program);
+    glDeleteVertexArrays(1, &m_anaglyph_vao);
+    m_anaglyph_program = 0;
   }
+  clear_depth_fence();
   for (int i = 0; i < 2; i++) {
     if (m_depth_fbo[i]) {
       glDeleteFramebuffers(1, &m_depth_fbo[i]);
@@ -626,6 +1007,9 @@ void StereoOutput::check_lens() {
 
 void StereoOutput::shutdown_leiasr() {
   m_sr_legacy.reset();
+  m_ghosting_read = false;
+  m_ghosting_changed = false;
+  m_ghosting_error.clear();
   if (m_sr_lens) {
     srDestroyLens((SrLens)m_sr_lens);
     m_sr_lens = nullptr;
@@ -644,53 +1028,76 @@ void StereoOutput::shutdown_leiasr() {
   }
 }
 
-void StereoOutput::weave() {
-  // the SDK doesn't promise to preserve GL state
-  GLboolean blend = glIsEnabled(GL_BLEND), depth = glIsEnabled(GL_DEPTH_TEST),
-            cull = glIsEnabled(GL_CULL_FACE), stencil = glIsEnabled(GL_STENCIL_TEST),
-            depth_mask = GL_TRUE;
-  GLint depth_func = GL_GEQUAL;
-  glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
-  glGetIntegerv(GL_DEPTH_FUNC, &depth_func);
-
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glViewport(0, 0, m_width, m_height);
-  glDisable(GL_SCISSOR_TEST);
-  glDisable(GL_BLEND);
-  glDisable(GL_DEPTH_TEST);
-  glDisable(GL_CULL_FACE);
-  glDisable(GL_STENCIL_TEST);
-  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-
-  std::string error;
+// x to the right, and y up. The unit doesn't matter.
+bool StereoOutput::get_eyes(math::Vector3f& left, math::Vector3f& right) {
   if (m_sr_legacy) {
-    m_sr_legacy->weave(m_tex, m_width * 2, m_height, GL_RGBA8, error);
-  } else {
-    auto weaver = (SrWeaver)m_sr_weaver;
-    auto result = srWeaverSetInputTextureGL(weaver, m_tex, m_width * 2, m_height, GL_RGBA8);
-    if (SR_SUCCEEDED(result)) {
-      result = srWeaverWeave(weaver);
+    return m_sr_legacy->eyes(left.data(), right.data());
+  }
+  SrPoint3f l = {}, r = {};
+  if (!m_sr_weaver || SR_FAILED(srWeaverGetPredictedEyePositions((SrWeaver)m_sr_weaver, &l, &r))) {
+    return false;
+  }
+  left = math::Vector3f(l.x, l.y, l.z);
+  right = math::Vector3f(r.x, r.y, r.z);
+  return true;
+}
+
+// The values must be set for each frame, because LeiaSR can replace them.
+void StereoOutput::apply_ghosting() {
+  using Setting = game_settings::StereoGhosting;
+  const auto& settings = Gfx::g_debug_settings;
+  auto weaver = (SrWeaver)m_sr_weaver;
+  auto check = [&](SrResult result) {
+    if (SR_FAILED(result) && m_ghosting_error.empty()) {
+      m_ghosting_error = fmt::format("not supported by this LeiaSR ({})", srResultToString(result));
+      lg::warn("[stereo] ghosting reduction is {}", m_ghosting_error);
     }
-    if (SR_FAILED(result)) {
-      error = srResultToString(result);
+  };
+  if (!m_ghosting_read) {
+    m_ghosting_read = true;
+    SrACTMode mode = SR_ACT_MODE_OFF;
+    check(srWeaverGetACTMode(weaver, &mode));
+    check(srWeaverGetCrosstalkStaticFactor(weaver, &m_ghosting_fixed));
+    check(srWeaverGetCrosstalkDynamicFactor(weaver, &m_ghosting_moving));
+    m_ghosting_mode = (int)mode;
+  }
+  const bool change = settings.stereo_ghosting != Setting::AUTO;
+  if (!m_ghosting_error.empty() || (!change && !m_ghosting_changed)) {
+    return;
+  }
+  m_ghosting_changed = change;
+  SrACTMode mode = (SrACTMode)m_ghosting_mode;
+  float strength = 1.f;
+  if (change) {
+    strength = settings.stereo_ghosting_strength;
+    mode = settings.stereo_ghosting == Setting::OFF     ? SR_ACT_MODE_OFF
+           : settings.stereo_ghosting == Setting::FIXED ? SR_ACT_MODE_STATIC
+                                                        : SR_ACT_MODE_DYNAMIC;
+  }
+  check(srWeaverSetACTMode(weaver, mode));
+  check(srWeaverSetCrosstalkStaticFactor(weaver, m_ghosting_fixed * strength));
+  check(srWeaverSetCrosstalkDynamicFactor(weaver, m_ghosting_moving * strength));
+}
+
+void StereoOutput::weave() {
+  std::string error;
+  {
+    // the SDK doesn't promise to preserve GL state
+    ScopedPresentState state(m_width, m_height);
+    if (m_sr_legacy) {
+      m_sr_legacy->weave(m_tex, m_width * 2, m_height, GL_RGBA8, error);
+    } else {
+      auto weaver = (SrWeaver)m_sr_weaver;
+      auto result = srWeaverSetInputTextureGL(weaver, m_tex, m_width * 2, m_height, GL_RGBA8);
+      if (SR_SUCCEEDED(result)) {
+        apply_ghosting();
+        result = srWeaverWeave(weaver);
+      }
+      if (SR_FAILED(result)) {
+        error = srResultToString(result);
+      }
     }
   }
-
-  auto restore = [](GLenum cap, GLboolean on) { on ? glEnable(cap) : glDisable(cap); };
-  restore(GL_BLEND, blend);
-  restore(GL_DEPTH_TEST, depth);
-  restore(GL_CULL_FACE, cull);
-  restore(GL_STENCIL_TEST, stencil);
-  glDepthMask(depth_mask);
-  glDepthFunc(depth_func);
-  glDisable(GL_SCISSOR_TEST);
-  glUseProgram(0);
-  glBindVertexArray(0);
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  glBindSampler(0, 0);
 
   if (!error.empty()) {
     m_status = fmt::format("LeiaSR stopped: {}", error);
@@ -712,6 +1119,10 @@ bool StereoOutput::init_leiasr() {
 }
 void StereoOutput::shutdown_leiasr() {}
 void StereoOutput::weave() {}
+void StereoOutput::apply_ghosting() {}
+bool StereoOutput::get_eyes(math::Vector3f&, math::Vector3f&) {
+  return false;
+}
 void StereoOutput::check_lens() {}
 
 #endif

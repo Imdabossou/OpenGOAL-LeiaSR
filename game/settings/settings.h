@@ -21,7 +21,11 @@ struct KeyWithModifiers {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(KeyWithModifiers, key, modifiers)
 
 // saved in the settings file as a number, don't reorder.
-enum class StereoMode { OFF = 0, LEIASR = 1, SIDE_BY_SIDE = 2, MAX = 3 };
+enum class StereoMode { OFF = 0, LEIASR = 1, SIDE_BY_SIDE = 2, ANAGLYPH = 3, MAX = 4 };
+// how far things come out of the screen, with the automatic convergence
+enum class StereoPopOut { NONE = 0, LITTLE = 1, MORE = 2, MAX = 3 };
+// AUTO is what LeiaSR chooses for the display
+enum class StereoGhosting { AUTO = 0, OFF = 1, FIXED = 2, FOLLOW_EYES = 3, MAX = 4 };
 
 struct DebugSettings {
   DebugSettings() = default;
@@ -47,13 +51,32 @@ struct DebugSettings {
   static constexpr float MAX_STEREO_CONVERGENCE = 50.f;
   static constexpr float DEFAULT_STEREO_SEPARATION = 0.02f;
   static constexpr float DEFAULT_STEREO_CONVERGENCE = 5.f;
+  static constexpr float MIN_STEREO_SCALE = 0.25f;
+  static constexpr float MAX_STEREO_SCALE = 4.f;
+  static constexpr float MIN_STEREO_LIMIT = 0.01f;
+  static constexpr float MAX_STEREO_HUD_DEPTH = 0.03f;
   StereoMode stereo_mode = StereoMode::OFF;
   StereoMode stereo_last_mode = StereoMode::LEIASR;  // used when 3D is turned on with the key
+  // Keep the distance between the eyes in the game's world, so that its size always looks the same.
+  // The separation is then calculated. If not, stereo_separation is used.
+  bool stereo_steady_scale = true;
+  // 1 has the default separation at the default convergence. Larger makes the world look bigger.
+  float stereo_scale = 1.f;
+  float stereo_limit = 0.05f;  // the highest separation that a steady scale may use
   float stereo_separation = DEFAULT_STEREO_SEPARATION;
   float stereo_convergence = DEFAULT_STEREO_CONVERGENCE;
   // choose the convergence from what is on the screen
   bool stereo_auto_convergence = false;
-  bool stereo_keep_proportions = true;
+  StereoPopOut stereo_pop_out = StereoPopOut::NONE;
+  bool stereo_hide_edges = false;  // zoom in, to hide the parts that only one eye can see
+  float stereo_hud_depth = 0.f;    // shift of the HUD and menus. Positive is behind the screen.
+  bool stereo_head_tracking = false;
+  float stereo_head_strength = 0.5f;  // 1 is like looking through a real window
+  bool stereo_swap_eyes = false;      // not used for LeiaSR
+  StereoGhosting stereo_ghosting = StereoGhosting::AUTO;
+  float stereo_ghosting_strength = 1.f;  // multiplies the values from LeiaSR
+  bool stereo_controller = true;         // use R3 and the d-pad to change 3D
+  bool stereo_setup_done = false;
 
   u32 hide_imgui_key = SDLK_LALT;
 

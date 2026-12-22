@@ -170,10 +170,10 @@ void main() {
   // hack
   transformed.xyz *= transformed.w;
 
-  // hud sprites stay on the surface of the screen
-  gl_Position = rendermode == 2 ? transformed : stereo_scene(transformed);
+  // hud sprites are not part of the scene
   // scissoring area adjust
-  gl_Position.y *= SCISSOR_ADJUST;
+  transformed.y *= SCISSOR_ADJUST;
+  gl_Position = rendermode == 2 ? stereo_flat(transformed) : stereo_scene(transformed);
 
   fragment_color.w *= 2;
 

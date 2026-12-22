@@ -141,6 +141,9 @@ int main(int, char** argv) {
   set.stereo_mode = stereo::Mode::SIDE_BY_SIDE;
   set.stereo_separation = .02f;
   set.stereo_convergence = 5;
+  set.stereo_steady_scale = false;
+  set.stereo_setup_done = true;
+  CHECK(std::fabs(proj.tan_x - xr) < 1e-4, "tan %f", proj.tan_x);
   ShaderLibrary lib(GameVersion::Jak1);
   auto& out = stereo::g_output;
   GLuint world = capture(lib[ShaderId::TFRAG3]), pre = capture(lib[ShaderId::DIRECT_BASIC]),
@@ -152,7 +155,7 @@ int main(int, char** argv) {
     for (float m : {0.3f, 1.f, 5.f, 20.f, 300.f, 9000.f})
       for (float side : {-.6f, 0.f, .45f}) {
         float z = m * 4096.f, p[4] = {side * xr * z, .2f * yr * z, z, 0};
-        set.stereo_keep_proportions = keep;
+        set.stereo_hide_edges = keep;
         float x[3];
         for (int k = 0; k < 3; k++) {
           if (k == 2)
@@ -183,7 +186,7 @@ int main(int, char** argv) {
           }
         }
         for (int k = 0; k < 2; k++) {
-          float e = k ? 1 : -1, want = x[2] * 1.02f + e * .02f * (1 - 5 / m);
+          float e = k ? 1 : -1, want = x[2] * (keep ? 1.02f : 1.f) + e * .02f * (1 - 5 / m);
           worst = std::max(worst, std::fabs(want - x[k]));
         }
         if (side == 0 && keep)
@@ -196,7 +199,7 @@ int main(int, char** argv) {
          worst_pre * 1920);
   CHECK(worst * 1920 < .25f, "world error");
   CHECK(worst_pre * 1920 < .25f, "pre error");
-  set.stereo_keep_proportions = true;
+  set.stereo_hide_edges = true;
   // 4. 2D things on top don't move, neither do flat buckets, and off means exactly unchanged
   out.begin_eye(1);
   float hud[4] = {.52f, .5f, 16777215.f / 16777216.f, 0};
@@ -220,7 +223,8 @@ int main(int, char** argv) {
     glUniformBlockBinding(g, glGetUniformBlockIndex(g, "ub_stereo"), stereo::UNIFORM_BINDING);
     for (float zn : {-.99f, -.5f, .3f})
       for (int k = 0; k < 4; k++) {
-        set.stereo_keep_proportions = k < 2;
+        set.stereo_hide_edges = k < 2;
+        out.m_head = {.4f, -.7f};
         out.begin_eye(k % 2);
         float u = .7f;
         float a[4] = {0, 0, (zn + 1) * 8388608.f, 0};
@@ -234,8 +238,15 @@ int main(int, char** argv) {
         CHECK(std::fabs(r.x() - (o.x() + 1) / 2) < 1e-4, "screen u %f vs %f", r.x(),
               (o.x() + 1) / 2);
         const float v = 1 - 100 / 448.f, zoom = k < 2 ? 1.02f : 1.f;
-        CHECK(std::fabs(r.y() - ((v * 2 - 1) * zoom + 1) / 2) < 1e-4, "screen v %f", r.y());
+        // the same point, as a vertex. The shader's own vertical scale is 512 / 448.
+        float vb[4] = {.5f, .5f - (v * 2 - 1) / 32 / (512.f / 448), (zn + 1) / 2, 0};
+        Vector4f vo = run(pre, vb, 3);
+        CHECK(std::fabs(r.y() - (vo.y() + 1) / 2) < 1e-4, "screen v %f vs %f", r.y(),
+              (vo.y() + 1) / 2);
+        CHECK(std::fabs(vo.y() - (v * 2 - 1) * zoom) > 1e-4, "no vertical shift");
       }
+    out.m_head = {0, 0};
+    set.stereo_hide_edges = false;
   }
   // 5. each eye goes in its own half, and is shown on the correct side
   for (int k = 0; k < 2; k++) {
@@ -286,6 +297,7 @@ int main(int, char** argv) {
       for (int i = 0; i < count; i++) {
         out.m_convergence_time = SDL_GetTicks() - 50;  // 20 fps
         out.begin_frame(1280, 720, true);
+        out.begin_eye(0);
         out.set_projection(c);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glScissor(3, 4, 5, 6);
@@ -303,6 +315,7 @@ int main(int, char** argv) {
     frames(1, {{0, depth_at(20)}}, 5);
     CHECK(out.convergence() == 7 && !out.m_depth_fence, "manual %f", out.convergence());
     set.stereo_auto_convergence = true;
+    set.stereo_pop_out = game_settings::StereoPopOut::MORE;
     for (int samples : {1, 4}) {
       // everything at one distance
       for (float m : {2.f, 10.f, 30.f}) {
@@ -342,6 +355,37 @@ int main(int, char** argv) {
     printf("automatic: %.2f s to get closer, %.2f s to get further, biggest step %.0f%%\n",
            steps_near * .05f, steps_far * .05f, (biggest - 1) * 100);
     CHECK(biggest < 1.45f && steps_near < 30 && steps_far > steps_near && steps_far < 90, "speed");
+    // a camera cut: jump there with the first picture after it, and not before
+    frames(1, {{0, depth_at(10)}}, 200);
+    CHECK(close_to(12), "before cut");
+    c.trans.x() += 20 * 4096;
+    frames(1, {{0, depth_at(2)}}, 1);
+    CHECK(close_to(12), "cut used an old picture: %f", out.convergence());
+    frames(1, {{0, depth_at(2)}}, 1);
+    CHECK(close_to(2.4f), "cut: %f", out.convergence());
+    // normal movement isn't a cut
+    c.trans.x() += .8f * 4096;
+    frames(1, {{0, depth_at(10)}}, 2);
+    CHECK(out.convergence() < 4, "moving: %f", out.convergence());
+    // turned around in one frame
+    frames(1, {{0, depth_at(2)}}, 200);
+    const auto old_rot = c.rot[2][2];
+    c.rot[2][2] = -1;
+    frames(1, {{0, depth_at(10)}}, 2);
+    CHECK(close_to(12), "turned: %f", out.convergence());
+    c.rot[2][2] = old_rot;
+    // how far things come out: 2% of the picture at 3 m, and the rest at 20 m
+    for (auto [pop, want] : {std::pair(game_settings::StereoPopOut::NONE, 2.7f),
+                             std::pair(game_settings::StereoPopOut::LITTLE, 20.f),
+                             std::pair(game_settings::StereoPopOut::MORE, 24.f)}) {
+      set.stereo_pop_out = pop;
+      frames(1, {{0, depth_at(20)}, {535, depth_at(3)}}, 200);
+      CHECK(close_to(want), "pop-out %d: %f", (int)pop, out.convergence());
+    }
+    // the nearest thing is never in front of the screen with None
+    set.stereo_pop_out = game_settings::StereoPopOut::NONE;
+    frames(1, {{0, depth_at(6)}}, 200);
+    CHECK(out.convergence() < 6, "none: %f", out.convergence());
     // off again: exactly the manual value
     set.stereo_auto_convergence = false;
     out.begin_frame(1280, 720, true);
@@ -360,34 +404,285 @@ int main(int, char** argv) {
     out.toggle();
     CHECK(set.stereo_mode == stereo::Mode::SIDE_BY_SIDE && out.message() == "3D on", "key on");
     set.stereo_separation = .02f;
-    out.change_separation(.002f);
+    out.change_depth(1);
     CHECK(std::fabs(set.stereo_separation - .022f) < 1e-6 && out.message() == "3D depth: 0.022",
           "key depth %s", out.message().c_str());
-    out.change_separation(1);
+    out.change_depth(100);
     CHECK(set.stereo_separation == set.MAX_STEREO_SEPARATION, "key depth max");
-    out.change_separation(-1);
+    out.change_depth(-100);
     CHECK(set.stereo_separation == 0, "key depth min");
     set.stereo_separation = .02f;
     out.m_message_end = 0;
     CHECK(out.message().empty(), "message stays");
+    set.stereo_steady_scale = true;
+    out.change_depth(1);
+    CHECK(std::fabs(set.stereo_scale - 1 / 1.1f) < 1e-5, "key scale %f", set.stereo_scale);
+    out.change_depth(-1);
+    CHECK(std::fabs(set.stereo_scale - 1) < 1e-5, "key scale back");
+    // controller
+    auto pad = [&](int button, bool down) {
+      SDL_Event e = {};
+      e.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+      e.gbutton.button = button;
+      return out.handle_controller_event(e);
+    };
+    const int UP = SDL_GAMEPAD_BUTTON_DPAD_UP, LEFT = SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+              R3 = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+    CHECK(!pad(UP, true) && !pad(R3, true) && !pad(UP, false), "pressed before R3");
+    CHECK(set.stereo_scale == 1, "used without R3");
+    CHECK(pad(UP, true) && set.stereo_scale < .95f, "R3 and up");
+    CHECK(!pad(R3, false) && pad(UP, false) && !pad(UP, true) && !pad(UP, false), "after R3");
+    pad(R3, true);
+    CHECK(pad(LEFT, true) && set.stereo_mode == stereo::Mode::OFF && pad(LEFT, false), "toggle");
+    CHECK(!pad(SDL_GAMEPAD_BUTTON_SOUTH, true), "other button");
+    out.toggle();
+    set.stereo_controller = false;
+    CHECK(!pad(UP, true) && !pad(UP, false), "disabled");
+    set.stereo_controller = true;
+    pad(R3, false);
+    set.stereo_scale = 1;
     // settings are kept
-    set.stereo_auto_convergence = true;
-    set.stereo_keep_proportions = false;
+    const game_settings::DebugSettings before = set;
+    set.stereo_auto_convergence = set.stereo_hide_edges = set.stereo_head_tracking = true;
+    set.stereo_swap_eyes = true;
+    set.stereo_steady_scale = set.stereo_controller = false;
+    set.stereo_scale = 1.7f;
+    set.stereo_limit = .033f;
+    set.stereo_hud_depth = -.011f;
+    set.stereo_head_strength = .8f;
+    set.stereo_ghosting_strength = 1.3f;
+    set.stereo_pop_out = game_settings::StereoPopOut::LITTLE;
+    set.stereo_ghosting = game_settings::StereoGhosting::FOLLOW_EYES;
+    set.stereo_last_mode = stereo::Mode::ANAGLYPH;
     const nlohmann::json j = set;
-    const auto loaded = j.get<game_settings::DebugSettings>();
-    CHECK(loaded.stereo_auto_convergence && !loaded.stereo_keep_proportions &&
-              loaded.stereo_last_mode == stereo::Mode::SIDE_BY_SIDE,
-          "saved settings");
-    auto old = j;
-    for (const char* key :
-         {"stereo_auto_convergence", "stereo_keep_proportions", "stereo_last_mode"})
-      old.erase(key);
-    const auto from_old = old.get<game_settings::DebugSettings>();
-    CHECK(!from_old.stereo_auto_convergence && from_old.stereo_keep_proportions &&
-              from_old.stereo_last_mode == stereo::Mode::LEIASR,
-          "settings of an older version");
+    const nlohmann::json again = j.get<game_settings::DebugSettings>();
+    CHECK(j == again, "saved settings");
+    // the friend's version, 0.2.0: must start with the same picture
+    nlohmann::json old = {{"stereo_mode", 1},
+                          {"stereo_last_mode", 1},
+                          {"stereo_separation", .06f},
+                          {"stereo_convergence", 4.f},
+                          {"stereo_auto_convergence", false},
+                          {"stereo_keep_proportions", true}};
+    set = old.get<game_settings::DebugSettings>();
+    CHECK(set.stereo_steady_scale && !set.stereo_hide_edges && !set.stereo_setup_done, "old");
+    set.stereo_mode = stereo::Mode::SIDE_BY_SIDE;
+    out.begin_frame(1280, 720, true);
+    const float ratio = proj.tan_x / .8332f;  // the test camera is 4:3
+    CHECK(std::fabs(out.steady_separation() * ratio - .06f) < 1e-4, "old depth: %f",
+          out.steady_separation() * ratio);
+    // nonsense in the file
+    old["stereo_scale"] = -3;
+    old["stereo_pop_out"] = 99;
+    old["stereo_ghosting"] = -1;
+    old["stereo_limit"] = 5;
+    set = old.get<game_settings::DebugSettings>();
+    CHECK(set.stereo_scale == set.MIN_STEREO_SCALE && set.stereo_limit == .08f &&
+              set.stereo_pop_out == game_settings::StereoPopOut::NONE &&
+              set.stereo_ghosting == game_settings::StereoGhosting::AUTO,
+          "bad values");
+    set = before;
+    set.stereo_mode = stereo::Mode::SIDE_BY_SIDE;
+  }
+  // 5d. steady scale and head movement: the same as cameras at a fixed place in the world
+  {
+    set.stereo_steady_scale = true;
+    set.stereo_limit = .08f;
     set.stereo_auto_convergence = false;
-    set.stereo_keep_proportions = true;
+    set.stereo_hide_edges = false;
+    set.stereo_head_strength = 1;
+    const float half_eyes = .02f * .8332f * 5;  // meters, at scale 1
+    float worst_eye = 0, worst_head = 0;
+    for (float scale : {.8f, 1.f, 2.5f})
+      for (float conv : {2.f, 5.f, 20.f}) {
+        set.stereo_scale = scale;
+        set.stereo_convergence = conv;
+        out.begin_frame(1280, 720, true);
+        const bool limited = half_eyes / scale / (xr * conv) > .08f;
+        CHECK(out.is_limited() == limited, "limit at %f %f", scale, conv);
+        if (limited) {
+          CHECK(out.separation() == .08f, "limit value");
+          continue;
+        }
+        for (int k = 0; k < 2; k++)
+          for (float hx : {0.f, .3f})
+            for (float m : {1.f, 7.f, 200.f}) {
+              const float hy = hx * -.5f;
+              out.m_head = {hx, hy};
+              out.begin_eye(k);
+              cam_uniforms(c, world);
+              const float px = .3f, py = -.2f;  // meters
+              float p[4] = {c.trans.x() + px * 4096, c.trans.y() + py * 4096,
+                            c.trans.z() + m * 4096, 0};
+              Vector4f r = run(world, p, 3);
+              out.set_scene_shift(false);
+              Vector4f flat = run(world, p, 3);
+              // the off-axis camera: moved sideways, with the picture moved back by the same amount
+              // for things at the distance of the screen.
+              const float at_x = ((k ? 1 : -1) + hx) * half_eyes / scale,
+                          at_y = hy * half_eyes / scale;
+              const float want_x = flat.x() / flat.w() - at_x / (m * xr) + at_x / (conv * xr);
+              const float want_y = flat.y() / flat.w() + (-at_y / m + at_y / conv) / (xr * 9 / 16);
+              worst_eye = std::max(worst_eye, hx == 0 ? std::fabs(r.x() / r.w() - want_x) : 0.f);
+              worst_head = std::max({worst_head, std::fabs(r.x() / r.w() - want_x),
+                                     std::fabs(r.y() / r.w() - want_y)});
+            }
+      }
+    printf("steady scale: max error %.4f, with head %.4f, in 4K pixels\n", worst_eye * 1920,
+           worst_head * 1920);
+    CHECK(worst_eye * 1920 < .25f, "scale error");
+    // moving the head is limited softly, so it isn't exact
+    CHECK(worst_head * 1920 < 6.f, "head error");
+    out.m_head = {100, 100};
+    out.begin_eye(0);
+    GLfloat ubo[8];
+    glBindBuffer(GL_UNIFORM_BUFFER, out.m_ubo);
+    glGetBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ubo), ubo);
+    // at an infinite distance, ndc z is a
+    CHECK(ubo[0] + ubo[1] * proj.a <= .0401f, "head limit %f", ubo[0] + ubo[1] * proj.a);
+    out.m_head = {0, 0};
+    set.stereo_scale = 1;
+    set.stereo_convergence = 5;
+  }
+  // 5e. everything that an eye can see is drawn
+  {
+    set.stereo_steady_scale = false;
+    set.stereo_separation = .06f;
+    set.stereo_head_tracking = true;
+    out.begin_frame(1280, 720, true);
+    out.begin_eye(0);
+    out.set_projection(c);
+    // planes of the test camera, as unit vectors that point inside
+    const float lx = 1 / std::sqrt(1 + xr * xr), ly = 1 / std::sqrt(1 + yr * yr);
+    const float n[4][3] = {
+        {lx, 0, lx * xr}, {-lx, 0, lx * xr}, {0, ly, ly * yr}, {0, -ly, ly * yr}};
+    Vector4f planes[4];
+    for (int i = 0; i < 4; i++) {
+      planes[0][i] = n[i][0];
+      planes[1][i] = n[i][1];
+      planes[2][i] = n[i][2];
+      planes[3][i] = n[i][0] * c.trans.x() + n[i][1] * c.trans.y() + n[i][2] * c.trans.z();
+    }
+    int missing = 0, seen = 0, kept = 0, needed = 0, total = 0;
+    const float shift = .1f;  // the depth, and the most that the head adds
+    for (float m = .4f; m < 400; m *= 1.3f)
+      for (float x = -1.6f; x <= 1.6f; x += .01f)
+        for (float y : {-.9f, 0.f, .9f}) {
+          const Vector4f sphere(c.trans.x() + x * xr * m * 4096, c.trans.y() + y * yr * m * 4096,
+                                c.trans.z() + m * 4096, 1);
+          const float move = std::fabs(shift * (1 - 5 / m));
+          const bool visible = std::fabs(x) < 1 + move;
+          const bool drawn = sphere_in_view_ref(sphere, planes);
+          total++;
+          seen += visible;
+          missing += visible && !drawn;
+          kept += drawn;
+          set.stereo_mode = stereo::Mode::SIDE_BY_SIDE;
+          needed += std::fabs(x) < 1;
+        }
+    printf("culling: %d of %d visible, %d drawn, %d in 2D, %d missing\n", seen, total, kept, needed,
+           missing);
+    CHECK(missing == 0 && kept < total, "culling");
+    set.stereo_mode = stereo::Mode::OFF;
+    out.begin_frame(1280, 720, true);
+    CHECK(!sphere_in_view_ref(
+              Vector4f(c.trans.x() + 1.02f * xr * 40960, c.trans.y(), c.trans.z() + 40960, 1),
+              planes),
+          "2D culling changed");
+    set.stereo_mode = stereo::Mode::SIDE_BY_SIDE;
+    set.stereo_separation = .02f;
+    set.stereo_head_tracking = false;
+  }
+  // 5f. the HUD can be moved, but not things that fill the screen
+  {
+    set.stereo_hud_depth = .01f;
+    out.begin_frame(1280, 720, true);
+    for (int k = 0; k < 2; k++) {
+      const float want = k ? .01f : -.01f;
+      for (bool flat_bucket : {false, true}) {
+        out.begin_eye(k);
+        out.set_scene_shift(!flat_bucket);
+        float v[4] = {.52f, .5f, 16777215.f / 16777216.f, 0};
+        CHECK(std::fabs(run(pre, v, 3).x() - .32f - want) < 1e-5, "hud depth");
+        v[0] = .5f + 1 / 16.f;
+        CHECK(run(pre, v, 3).x() == 1, "right side of the screen moved");
+        v[0] = .5f - 1 / 16.f;
+        CHECK(run(pre, v, 3).x() == -1, "left side of the screen moved");
+        if (flat_bucket) {
+          float w[4] = {.52f, .5f, .3f, 0};
+          CHECK(std::fabs(run(pre, w, 3).x() - .32f - want) < 1e-5, "menu depth");
+        }
+      }
+    }
+    set.stereo_hud_depth = 0;
+  }
+  // 5g. what is shown in the window
+  {
+    auto window = [&](float x) {
+      std::array<u8, 4> p;
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glReadPixels((int)(x * 640), 180, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
+      return p;
+    };
+    auto show = [&] {
+      out.begin_frame(640, 360, true);
+      glBindFramebuffer(GL_FRAMEBUFFER, out.m_fbo);
+      glEnable(GL_SCISSOR_TEST);
+      for (int k = 0; k < 2; k++) {
+        glScissor(k * 640, 0, 640, 360);
+        glClearColor(k ? 0 : 1, 0, k ? 1 : 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+      }
+      out.present();
+    };
+    show();
+    CHECK(window(.25f)[0] == 255 && window(.75f)[2] == 255, "side-by-side");
+    set.stereo_swap_eyes = true;
+    show();
+    CHECK(window(.25f)[2] == 255 && window(.75f)[0] == 255, "swapped");
+    set.stereo_swap_eyes = false;
+    set.stereo_mode = stereo::Mode::ANAGLYPH;
+    glEnable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    show();
+    CHECK(glIsEnabled(GL_BLEND) && glIsEnabled(GL_DEPTH_TEST), "state after red/cyan");
+    // left is red, and right is blue
+    auto p = window(.5f);
+    CHECK(std::abs(p[0] - 116) < 3 && p[1] == 0 && p[2] > 250, "red/cyan: %d %d %d", p[0], p[1],
+          p[2]);
+    set.stereo_swap_eyes = true;
+    show();
+    p = window(.5f);
+    CHECK(p[0] < 60 && std::abs(p[1] - 92) < 3 && p[2] < 3, "red/cyan swapped: %d %d %d", p[0],
+          p[1], p[2]);
+    set.stereo_swap_eyes = false;
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    // test pictures
+    set.stereo_mode = stereo::Mode::SIDE_BY_SIDE;
+    out.set_test_picture(stereo::StereoOutput::TestPicture::EYES);
+    show();
+    auto pair = [&](int eye, float x, float y) {
+      std::array<u8, 4> q;
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, out.m_fbo);
+      glReadPixels((int)((eye + x) * 640), (int)(y * 360), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                   q.data());
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+      return q[0] << 16 | q[1] << 8 | q[2];
+    };
+    CHECK(pair(0, .16f, .75f) == 0x30c050 && pair(1, .16f, .75f) == 0x20242c, "left box");
+    CHECK(pair(0, .84f, .75f) == 0x20242c && pair(1, .84f, .75f) == 0xc040c0, "right box");
+    CHECK(pair(0, .135f, .2f) == 0x4080e0 && pair(1, .135f, .2f) == 0x20242c, "behind");
+    CHECK(pair(0, .705f, .2f) == 0x20242c && pair(1, .695f, .2f) == 0xf09030, "in front");
+    out.set_test_picture(stereo::StereoOutput::TestPicture::NONE);
+    // 3D screenshots
+    out.request_screenshot();
+    CHECK(out.take_screenshot_request() && !out.take_screenshot_request(), "screenshot");
+    set.stereo_mode = stereo::Mode::OFF;
+    out.begin_frame(640, 360, true);
+    out.request_screenshot();
+    CHECK(!out.take_screenshot_request() && !out.message().empty(), "screenshot in 2D");
+    set.stereo_steady_scale = false;
   }
   // 6. LeiaSR without a runtime: must fall back to normal 2D
   set.stereo_mode = stereo::Mode::LEIASR;

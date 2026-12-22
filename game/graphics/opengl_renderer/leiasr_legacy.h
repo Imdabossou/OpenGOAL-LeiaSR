@@ -33,6 +33,8 @@ class LegacyLeiaSr {
   // Draw a side-by-side texture to the current framebuffer and viewport.
   bool weave(unsigned texture, int width, int height, unsigned format, std::string& error);
   State state();
+  // The positions of the eyes, relative to the middle of the display. Call after weave.
+  bool eyes(float left[3], float right[3]);
   bool enable_lens(std::string& error);
   std::string version();
 

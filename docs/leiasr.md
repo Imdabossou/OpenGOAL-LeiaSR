@@ -26,35 +26,66 @@ No game files are included: you need a disc image (`.iso`) made from your own co
 2. Start the game and put it in fullscreen or borderless mode on the 3D display, at its native
    resolution.
 3. Press `Left Alt` to show the menu bar, then open `Settings` > `Stereoscopic 3D`.
-4. Set `Mode` to `LeiaSR (glasses-free)`. The line below the sliders says if it is running, or why not.
+4. Set `Mode` to `LeiaSR (glasses-free)`. The line below it says if it is running, or why not.
+5. The first time, `3D Setup` opens. It takes a minute, and checks that each eye gets its own picture.
+   Open it again with `Quick Setup`.
+
+Each game has its own settings, so Jak 1, 2 and 3 can be set up differently. They are saved when the game
+is closed.
+
+### Depth
 
 | Setting | What it does |
 |---|---|
-| Mode | `Off`, `LeiaSR`, or `Side-by-Side` (half width, for other 3D displays and for testing) |
-| Depth | The strength of the effect. Lower it if distant things look double. |
-| Depth presets | `Subtle`, `Normal` and `Strong` set the depth to 0.01, 0.02 or 0.04. |
-| Automatic Screen Distance | Follows how close things are, so that near ones don't come out of the screen too far. Off by default. |
-| Screen Distance | Things at this distance are on the surface of the screen. Nearer things come out of it. |
-| Keep Proportions | On: shapes are right, but a thin strip at the top and bottom of the view is cut off, more with a higher Depth. Off: the full height is visible, but the view is stretched sideways a little. |
-| Reset 3D Settings | Puts everything above back to its default, except the mode |
-| Reconnect LeiaSR | Try again after connecting the display or starting the runtime |
-| Copy Report | Copies the details of the connection to the display, to paste in a bug report. `Runtime` says which LeiaSR is used. |
+| Keep Steady | `World Scale` (default): the world always looks the same size, and the game adjusts the depth when the screen distance changes. `Depth`: the depth is fixed, and the size can seem to change. |
+| World Scale | How big the world looks. Lower gives more depth, but looks more like a model. |
+| Depth Limit | The depth never gets stronger than this. Lower it if distant things look double. |
+| Depth | The strength of the effect, if the depth is kept steady |
+| Presets | `Subtle`, `Normal` and `Strong` |
 
-These keys work without opening the menu:
+### Screen distance
 
-| Key | What it does |
+| Setting | What it does |
 |---|---|
-| `F6` | Turn 3D on or off |
-| `F7` | Less depth |
-| `F8` | More depth |
+| Automatic Screen Distance | Follows how close things are. It moves smoothly, and jumps when the camera cuts to another view. Off by default. |
+| Pop-Out | For the automatic distance. `None`: almost everything is behind the screen, like looking through a window. `A Little`: the main character is about level with the screen. `More`: near things come out of it. |
+| Screen Distance | Things at this distance are on the surface of the screen. Nearer things come out of it. |
 
-The settings are saved when the game is closed.
+### Picture and LeiaSR
+
+| Setting | What it does |
+|---|---|
+| HUD Depth | Moves the HUD and menus in front of the screen (lower) or behind it (higher) |
+| Hide Edges | Zooms in to hide the left and right edges, where things can be missing for one eye |
+| Swap Eyes | For side-by-side and red/cyan, if the depth looks inside out |
+| Head Tracking | Experimental. Move your head to look around things a bit, like through a window. It gets used to a new way of sitting in about 20 seconds. |
+| Ghosting Reduction | For faint double images. `Automatic` leaves it to LeiaSR. Needs LeiaSR 1.39. |
+| Reconnect LeiaSR | Try again after connecting the display or starting the runtime |
+| Copy Report | Copies the details of the connection and your 3D settings, to paste in a bug report. `Runtime` says which LeiaSR is used. |
+
+The other modes are `Side-by-Side` (half width, for other 3D displays) and `Red/Cyan Glasses`, which works
+on any screen with cheap paper glasses.
+
+### Shortcuts
+
+| Key | Controller | What it does |
+|---|---|---|
+| `F6` | hold `R3`, d-pad left | Turn 3D on or off |
+| `F7` | hold `R3`, d-pad down | Less depth |
+| `F8` | hold `R3`, d-pad up | More depth |
+| `F9` | hold `R3`, d-pad right | Save a 3D screenshot, with both eyes side by side at full size |
+
+While `R3` is held, the game doesn't get the d-pad. Turn `Controller Shortcuts` off if that's in the way.
+The message on the screen says where a screenshot was saved.
 
 ## Good to know
 
 - Each frame is drawn twice, so it needs about twice the graphics power. Lower the game resolution or
   MSAA if the frame rate drops.
-- Menus and subtitles stay flat, on the surface of the screen.
+- Menus and subtitles are flat. `HUD Depth` moves them.
+- The game leaves out things that are just outside its normal view. The scenery is extended for 3D, but the
+  sky, water and characters can have a thin gap or appear late at the left and right edges. It's wider with
+  more depth, and with head tracking. `Hide Edges` zooms in to cover the part that comes from the depth.
 - Pre-rendered videos are flat.
 - Jak 1 is the main target. Jak 2, Jak 3 and Jak X use the same code.
 

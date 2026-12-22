@@ -3,6 +3,7 @@
 # Run: SDL_VIDEO_DRIVER=offscreen <workdir>/stereo_test <repo>
 #      SDL_VIDEO_DRIVER=offscreen <workdir>/render_test <repo> <workdir>
 #      SDL_VIDEO_DRIVER=offscreen <workdir>/lens_test
+#      SDL_VIDEO_DRIVER=offscreen <workdir>/menu_test <repo> <workdir>
 set -e
 cd "$1/build"
 build() {
@@ -13,5 +14,6 @@ build() {
 }
 build "$1" "$2" stereo_test &
 build "$1" "$2" lens_test &
+build "$1" "$2" menu_test &
 build "$1" "$2" render_test
 wait

@@ -24,6 +24,7 @@
 #include "game/graphics/opengl_renderer/OpenGLRenderer.h"
 #include "game/graphics/opengl_renderer/debug_gui.h"
 #include "game/graphics/opengl_renderer/stereo.h"
+#include "game/graphics/opengl_renderer/stereo_menu.h"
 #include "game/graphics/screenshot.h"
 #include "game/graphics/texture/TexturePool.h"
 #include "game/runtime.h"
@@ -350,8 +351,9 @@ GLDisplay::GLDisplay(SDL_Window* window, SDL_GLContext gl_context, bool is_main)
         }));
   };
   stereo_key(SDLK_F6, false, [] { stereo::g_output.toggle(); });
-  stereo_key(SDLK_F7, true, [] { stereo::g_output.change_separation(-.002f); });
-  stereo_key(SDLK_F8, true, [] { stereo::g_output.change_separation(.002f); });
+  stereo_key(SDLK_F7, true, [] { stereo::g_output.change_depth(-1); });
+  stereo_key(SDLK_F8, true, [] { stereo::g_output.change_depth(1); });
+  stereo_key(SDLK_F9, false, [] { stereo::g_output.request_screenshot(); });
 
   const auto& bind = Gfx::g_debug_settings.toggle_fullscreen_key;
 
@@ -609,7 +611,7 @@ void GLDisplay::process_sdl_events() {
         ImGui_ImplSDL3_ProcessEvent(&evt);
       }
     }
-    {
+    if (m_input_manager->get_waiting_for_bind() || !stereo::g_output.handle_controller_event(evt)) {
       auto p = scoped_prof("sdl-input-monitor-process-event");
       m_input_manager->process_sdl_event(evt);
     }
@@ -706,6 +708,8 @@ void GLDisplay::render() {
   if (is_imgui_visible()) {
     auto p = scoped_prof("debug-gui");
     g_gfx_data->debug_gui.draw(g_gfx_data->dma_copier.get_last_result().stats);
+  } else {
+    stereo::hide_setup();
   }
   {
     auto p = scoped_prof("imgui-render");

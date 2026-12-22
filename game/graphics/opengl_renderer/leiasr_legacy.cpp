@@ -295,6 +295,11 @@ bool LegacyLeiaSr::weave(unsigned texture,
   });
 }
 
+bool LegacyLeiaSr::eyes(float left[3], float right[3]) {
+  std::string ignored;
+  return guarded(ignored, [&] { ((IGLWeaver1*)m_weaver)->getPredictedEyePositions(left, right); });
+}
+
 LegacyLeiaSr::State LegacyLeiaSr::state() {
   State result;
   const auto& f = functions();
@@ -356,6 +361,9 @@ std::unique_ptr<LegacyLeiaSr> LegacyLeiaSr::create(void*, std::string& error) {
 }
 LegacyLeiaSr::~LegacyLeiaSr() {}
 bool LegacyLeiaSr::weave(unsigned, int, int, unsigned, std::string&) {
+  return false;
+}
+bool LegacyLeiaSr::eyes(float*, float*) {
   return false;
 }
 LegacyLeiaSr::State LegacyLeiaSr::state() {

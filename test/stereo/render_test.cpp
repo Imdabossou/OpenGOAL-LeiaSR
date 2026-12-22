@@ -144,6 +144,7 @@ int main(int, char** argv) {
   file_util::setup_project_path(fs::path(argv[1]));
   // the renderer always loads the common data file, so make one with only dummy textures.
   const fs::path work = argv[2];
+  setenv("XDG_CONFIG_HOME", (work / "config").c_str(), 1);
   {
     tfrag3::Level empty;
     add_dummy_textures(empty, fs::path(argv[1]) / "game/graphics/opengl_renderer");
@@ -290,6 +291,33 @@ int main(int, char** argv) {
       frame();
       GLenum e = glGetError();
       CHECK(e == GL_NO_ERROR, "game %d GL error %x", game, e);
+      // 3D screenshot: both eyes, at full size
+      o.save_screenshot = o.quick_screenshot = false;
+      const auto shots = file_util::get_user_screenshots_dir(version);
+      // must be the test's own folder, and not the one of a real game
+      CHECK(shots.string().starts_with(work.string()), "screenshots go to %s", shots.c_str());
+      std::set<fs::path> old_shots;
+      if (fs::exists(shots)) {
+        for (auto& entry : fs::directory_iterator(shots)) {
+          old_shots.insert(entry.path());
+        }
+      }
+      stereo::g_output.request_screenshot();
+      frame();
+      int found = 0;
+      for (auto& entry : fs::directory_iterator(shots)) {
+        if (old_shots.count(entry.path()))
+          continue;
+        const auto data = file_util::read_binary_file(entry.path());
+        const u32 w = data.at(18) << 8 | data.at(19), h = data.at(22) << 8 | data.at(23);
+        CHECK(w == 1280 && h == 360, "game %d 3D screenshot is %dx%d", game, w, h);
+        found++;
+      }
+      CHECK(found == 1, "game %d has %d 3D screenshots", game, found);
+      expect("after 3D screenshot", red, blue);
+      e = glGetError();
+      CHECK(e == GL_NO_ERROR, "game %d GL error %x", game, e);
+      o.save_screenshot = o.quick_screenshot = true;
       // high resolution screenshot: 2D, then back to 3D
       g_paints = 0;
       o.internal_res_screenshot = true;

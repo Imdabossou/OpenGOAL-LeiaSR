@@ -1384,6 +1384,17 @@ void OpenGLRenderer::render(DmaFollower dma,
   render_pass(dma, settings, movie_frame, movie_caption_chain);
   if (is_stereo) {
     swap_eye_framebuffers();
+    if (stereo::g_output.take_screenshot_request()) {
+      // "sbs" is what programs that show these look for
+      const auto time = str_util::current_local_timestamp_no_colons();
+      auto path = file_util::make_screenshot_filepath(m_version, time + "-3d-sbs");
+      for (int i = 2; file_util::file_exists(path); i++) {
+        path = file_util::make_screenshot_filepath(m_version, fmt::format("{}-{}-3d-sbs", time, i));
+      }
+      finish_screenshot(path, stereo::g_output.pair_width(), stereo::g_output.pair_height(), 0, 0,
+                        stereo::g_output.output_fbo(), GL_COLOR_ATTACHMENT0, false);
+      stereo::g_output.set_message("Saved 3D screenshot " + path, 4000);
+    }
     g_current_renderer = "stereo-present";
     auto prof = m_profiler.root()->make_scoped_child("stereo-present");
     stereo::g_output.present();
