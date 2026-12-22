@@ -22,7 +22,7 @@ void main() {
   transformed.xyz *= transformed.w;
   // scissoring area adjust
   transformed.y *= SCISSOR_ADJUST * HEIGHT_SCALE;
-  gl_Position = transformed;
+  gl_Position = stereo_scene(transformed);
   fragment_color = rgba_in;
   uv_texture = uv_texture_in;
   discard_flag = texture(tex_T1, uv_probe_in).a;

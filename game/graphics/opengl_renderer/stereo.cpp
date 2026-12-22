@@ -1,0 +1,360 @@
+#include "stereo.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "common/log/log.h"
+
+#include "game/graphics/gfx.h"
+#include "game/graphics/opengl_renderer/background/background_common.h"
+
+#include "fmt/format.h"
+
+#ifndef __APPLE__
+#define STEREO_HAS_LEIASR
+// not sr/sr.h, which includes the DirectX headers
+#include "sr/sr_gl.h"
+#include "sr/sr_instance.h"
+#include "sr/sr_weaver.h"
+#endif
+
+namespace stereo {
+
+StereoOutput g_output;
+
+// All of the scene, no matter if the game or the shader did the perspective divide, ends up with
+// ndc_z = a + b / w. This means that a shift proportional to (1 - convergence / w) is linear in
+// clip z and w, so it is exact, is interpolated properly, and is the same for all renderers.
+const char* const SHADER_SOURCE = R"(
+layout (std140) uniform ub_stereo {
+  vec4 stereo_params;
+};
+
+// for vertices in the scene
+vec4 stereo_scene(vec4 pos) {
+  pos.x = pos.x * stereo_params.w + pos.w * stereo_params.x + pos.z * stereo_params.y;
+  return pos;
+}
+
+// for vertices which the game has transformed. These may also be 2D things, drawn at the near plane.
+vec4 stereo_screen(vec4 pos) {
+  return pos.z > stereo_params.z * pos.w ? pos : stereo_scene(pos);
+}
+
+// for texture coordinates which refer to a point on the screen, drawn by a vertex at pos.
+float stereo_screen_u(float u, vec4 pos) {
+  return stereo_scene(vec4(u * 2.0 - 1.0, 0.0, pos.z / pos.w, 1.0)).x * 0.5 + 0.5;
+}
+)";
+
+namespace {
+constexpr float METER = 4096.f;
+constexpr float DEPTH_SCALE = 8388608.f;
+// The game uses depths up to 16760631 for the scene (see update-math-camera), and larger ones to
+// put 2D things on top of it.
+constexpr float MAX_SCENE_Z = 16761000.f / DEPTH_SCALE - 1.f;
+constexpr math::Vector4f FLAT_PARAMS(0.f, 0.f, 2.f, 1.f);
+}  // namespace
+
+Projection projection_from_camera(const GoalBackgroundCameraData& camera) {
+  // see make_new_cam_mat for the meaning of these.
+  Projection result;
+  const float fog = camera.fog.x();
+  const float pzw = camera.perspective[2][3];
+  if (pzw == 0.f || fog == 0.f) {
+    return result;
+  }
+  result.a = fog * camera.perspective[2][2] / (DEPTH_SCALE * pzw) +
+             (camera.hvdf_off.z() / DEPTH_SCALE - 1.f);
+  result.b = -fog * camera.perspective[3][2] / DEPTH_SCALE;
+  result.w_per_meter = std::abs(pzw) * METER;
+  result.valid = std::isfinite(result.a) && std::isfinite(result.b) && result.b != 0.f;
+  return result;
+}
+
+math::Vector4f shader_params(const Projection& proj,
+                             float eye,
+                             float separation,
+                             float convergence) {
+  if (!proj.valid) {
+    return FLAT_PARAMS;
+  }
+  // shift = eye * separation * (1 - convergence_w / w), with 1 / w = (ndc_z - a) / b
+  const float scale = convergence * proj.w_per_meter / proj.b;
+  return math::Vector4f(eye * separation * (1.f + scale * proj.a), -eye * separation * scale,
+                        MAX_SCENE_Z, 1.f + separation);
+}
+
+bool StereoOutput::update_target(int w, int h) {
+  if (m_tex && m_width == w && m_height == h) {
+    return true;
+  }
+  if (!m_tex) {
+    glGenTextures(1, &m_tex);
+    glGenFramebuffers(1, &m_fbo);
+  }
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, m_tex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w * 2, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_tex, 0);
+  const auto status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  m_width = w;
+  m_height = h;
+  if (status != GL_FRAMEBUFFER_COMPLETE) {
+    lg::error("[stereo] could not create a {}x{} framebuffer: {}", w * 2, h, status);
+    m_width = 0;
+    return false;
+  }
+  return true;
+}
+
+void StereoOutput::upload_params(const math::Vector4f& params) {
+  if (!m_ubo) {
+    glGenBuffers(1, &m_ubo);
+  }
+  glBindBuffer(GL_UNIFORM_BUFFER, m_ubo);
+  glBufferData(GL_UNIFORM_BUFFER, sizeof(params), params.data(), GL_STREAM_DRAW);
+  glBindBuffer(GL_UNIFORM_BUFFER, 0);
+  glBindBufferBase(GL_UNIFORM_BUFFER, UNIFORM_BINDING, m_ubo);
+}
+
+bool StereoOutput::begin_frame(int window_w, int window_h, bool allow) {
+  const auto mode = Gfx::g_debug_settings.stereo_mode;
+  m_active = false;
+  m_shift_enabled = true;
+
+  if (mode != Mode::LEIASR && m_sr_instance) {
+    // this also turns the lens off, so normal 2D is sharp again.
+    shutdown_leiasr();
+  }
+
+  if (mode == Mode::OFF) {
+    m_sr_failed = false;
+    m_status = "Off";
+  } else if (allow && window_w > 0 && window_h > 0) {
+    bool ready = true;
+    if (mode == Mode::LEIASR) {
+      ready = !m_sr_failed && (m_sr_weaver || init_leiasr());
+    } else {
+      m_sr_failed = false;
+      m_status = "Side-by-side";
+    }
+    m_active = ready && update_target(window_w, window_h);
+  }
+
+  if (m_active) {
+    glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.f, 0.f, 0.f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  } else {
+    // the shaders always read this, so it needs to be set even if stereo is off.
+    upload_params(FLAT_PARAMS);
+  }
+  return m_active;
+}
+
+void StereoOutput::begin_eye(int eye) {
+  m_eye = eye;
+  m_shift_enabled = false;
+  set_scene_shift(true);
+}
+
+void StereoOutput::set_scene_shift(bool enable) {
+  if (!m_active || enable == m_shift_enabled) {
+    return;
+  }
+  m_shift_enabled = enable;
+  const auto& settings = Gfx::g_debug_settings;
+  upload_params(enable ? shader_params(m_projection, m_eye == 0 ? -1.f : 1.f,
+                                       settings.stereo_separation, settings.stereo_convergence)
+                       : FLAT_PARAMS);
+}
+
+void StereoOutput::set_projection(const GoalBackgroundCameraData& camera) {
+  // Used starting with the next eye or bucket. The projection only changes when the game zooms.
+  const auto proj = projection_from_camera(camera);
+  if (proj.valid) {
+    m_projection = proj;
+  }
+}
+
+void StereoOutput::present() {
+  if (!m_active) {
+    return;
+  }
+  upload_params(FLAT_PARAMS);
+  if (m_sr_weaver) {
+    weave();
+  } else {
+    blit_side_by_side();
+  }
+}
+
+void StereoOutput::blit_side_by_side() {
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, m_fbo);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+  glDisable(GL_SCISSOR_TEST);
+  glBlitFramebuffer(0, 0, m_width * 2, m_height, 0, 0, m_width, m_height, GL_COLOR_BUFFER_BIT,
+                    GL_LINEAR);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void StereoOutput::shutdown() {
+  shutdown_leiasr();
+  if (m_tex) {
+    glDeleteTextures(1, &m_tex);
+    glDeleteFramebuffers(1, &m_fbo);
+  }
+  if (m_ubo) {
+    glDeleteBuffers(1, &m_ubo);
+  }
+  m_tex = 0;
+  m_fbo = 0;
+  m_ubo = 0;
+  m_width = 0;
+  m_height = 0;
+  m_active = false;
+  m_window = nullptr;
+}
+
+void StereoOutput::retry_leiasr() {
+  shutdown_leiasr();
+  m_sr_failed = false;
+}
+
+#ifdef STEREO_HAS_LEIASR
+
+bool StereoOutput::init_leiasr() {
+  auto fail = [&](const char* step, SrResult result) {
+    m_status = fmt::format("LeiaSR not available: {} ({})", step, srResultToString(result));
+    lg::error("[stereo] {}", m_status);
+    shutdown_leiasr();
+    m_sr_failed = true;  // don't retry each frame, this can be slow.
+    return false;
+  };
+
+  SrNativeWindowHandle window = 0;
+  const auto props = SDL_GetWindowProperties(m_window);
+#ifdef _WIN32
+  window = (SrNativeWindowHandle)SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+                                                        nullptr);
+#else
+  window = (SrNativeWindowHandle)SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+#endif
+  if (!window) {
+    return fail("unsupported window type", SR_ERROR_FEATURE_NOT_SUPPORTED);
+  }
+
+  SrInstanceCreateInfo instance_info = {};
+  instance_info.networkMode = SR_NETWORK_MODE_STANDALONE;
+  instance_info.lensPreference = SR_TRUE;
+  instance_info.applicationName = "OpenGOAL";
+  SrInstance instance = nullptr;
+  auto result = srCreateInstance(&instance_info, &instance);
+  if (SR_FAILED(result)) {
+    return fail("is the LeiaSR runtime installed and running?", result);
+  }
+  m_sr_instance = instance;
+
+  SrWeaverCreateInfoGL weaver_info = {};
+  weaver_info.window = window;
+  SrWeaver weaver = nullptr;
+  result = srCreateWeaverGL(instance, &weaver_info, &weaver);
+  if (SR_FAILED(result)) {
+    return fail("could not create the weaver", result);
+  }
+  m_sr_weaver = weaver;
+
+  result = srInitialize(instance);
+  if (SR_FAILED(result)) {
+    return fail("could not start eye tracking", result);
+  }
+
+  char version[64] = {};
+  srGetRuntimeVersion(instance, version, sizeof(version));
+  m_status = fmt::format("LeiaSR running (runtime {})", version);
+  lg::info("[stereo] {}", m_status);
+  return true;
+}
+
+void StereoOutput::shutdown_leiasr() {
+  if (m_sr_weaver) {
+    srDestroyWeaver((SrWeaver)m_sr_weaver);
+    m_sr_weaver = nullptr;
+  }
+  if (m_sr_instance) {
+    srDestroyInstance((SrInstance)m_sr_instance);
+    m_sr_instance = nullptr;
+  }
+}
+
+void StereoOutput::weave() {
+  // the SDK doesn't promise to preserve GL state
+  GLboolean blend = glIsEnabled(GL_BLEND), depth = glIsEnabled(GL_DEPTH_TEST),
+            cull = glIsEnabled(GL_CULL_FACE), stencil = glIsEnabled(GL_STENCIL_TEST),
+            depth_mask = GL_TRUE;
+  GLint depth_func = GL_GEQUAL;
+  glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+  glGetIntegerv(GL_DEPTH_FUNC, &depth_func);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, m_width, m_height);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_BLEND);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_CULL_FACE);
+  glDisable(GL_STENCIL_TEST);
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+  auto weaver = (SrWeaver)m_sr_weaver;
+  auto result = srWeaverSetInputTextureGL(weaver, m_tex, m_width * 2, m_height, GL_RGBA8);
+  if (SR_SUCCEEDED(result)) {
+    result = srWeaverWeave(weaver);
+  }
+
+  auto restore = [](GLenum cap, GLboolean on) { on ? glEnable(cap) : glDisable(cap); };
+  restore(GL_BLEND, blend);
+  restore(GL_DEPTH_TEST, depth);
+  restore(GL_CULL_FACE, cull);
+  restore(GL_STENCIL_TEST, stencil);
+  glDepthMask(depth_mask);
+  glDepthFunc(depth_func);
+  glDisable(GL_SCISSOR_TEST);
+  glUseProgram(0);
+  glBindVertexArray(0);
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glBindSampler(0, 0);
+
+  if (SR_FAILED(result)) {
+    m_status = fmt::format("LeiaSR stopped: {}", srResultToString(result));
+    lg::error("[stereo] {}", m_status);
+    shutdown_leiasr();
+    m_sr_failed = true;
+  }
+}
+
+#else
+
+bool StereoOutput::init_leiasr() {
+  m_status = "LeiaSR is not supported on this platform";
+  m_sr_failed = true;
+  return false;
+}
+void StereoOutput::shutdown_leiasr() {}
+void StereoOutput::weave() {}
+
+#endif
+
+}  // namespace stereo

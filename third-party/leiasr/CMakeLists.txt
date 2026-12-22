@@ -1,0 +1,7 @@
+add_library(leiasr INTERFACE)
+target_include_directories(leiasr SYSTEM INTERFACE ${CMAKE_CURRENT_LIST_DIR}/include)
+if (WIN32)
+    target_link_libraries(leiasr INTERFACE ${CMAKE_CURRENT_LIST_DIR}/lib/win64/srSDK_loader.lib advapi32)
+elseif (UNIX AND NOT APPLE)
+    target_link_libraries(leiasr INTERFACE ${CMAKE_CURRENT_LIST_DIR}/lib/linux-x64/libsrSDK_loader.a dl pthread)
+endif ()

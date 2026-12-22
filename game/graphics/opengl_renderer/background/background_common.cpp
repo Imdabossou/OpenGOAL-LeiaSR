@@ -5,6 +5,7 @@
 #include "common/util/os.h"
 #include "common/util/simd_util.h"
 
+#include "game/graphics/opengl_renderer/stereo.h"
 #include "game/graphics/opengl_renderer/BucketRenderer.h"
 #include "game/graphics/pipelines/opengl.h"
 
@@ -834,5 +835,6 @@ void update_render_state_from_pc_settings(SharedRenderState* state, const TfragP
     state->camera_hvdf_off = data.camera.hvdf_off;
     state->camera_fog = data.camera.fog;
     state->has_pc_data = true;
+    stereo::g_output.set_projection(data.camera);
   }
 }

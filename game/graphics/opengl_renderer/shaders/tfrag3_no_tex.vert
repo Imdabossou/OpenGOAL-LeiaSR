@@ -35,7 +35,7 @@ void main() {
   transformed.xyz *= transformed.w;
   // scissoring area adjust
   transformed.y *= SCISSOR_ADJUST * HEIGHT_SCALE;
-  gl_Position = transformed;
+  gl_Position = stereo_scene(transformed);
 
   // time of day lookup
   fragment_color = rgba_in;

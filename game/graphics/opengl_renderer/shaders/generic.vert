@@ -92,7 +92,11 @@ void main() {
   // hack
   transformed.xyz *= transformed.w;
 
-  gl_Position = transformed;
+  if (warp_sample_mode == 1) {
+    // read the framebuffer at the place that is being covered in this eye
+    tex_coord.x = stereo_screen_u(tex_coord.x, transformed);
+  }
+  gl_Position = stereo_scene(transformed);
   // scissoring area adjust
   gl_Position.y *= SCISSOR_ADJUST * HEIGHT_SCALE;
 

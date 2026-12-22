@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include <algorithm>
+
 #include "common/log/log.h"
 #include "common/util/json_util.h"
 
@@ -18,6 +20,9 @@ void to_json(json& j, const DebugSettings& obj) {
   json_serialize(text_check_range);
   json_serialize(text_max_range);
   json_serialize(hide_imgui_key);
+  j["stereo_mode"] = static_cast<int>(obj.stereo_mode);
+  json_serialize(stereo_separation);
+  json_serialize(stereo_convergence);
   j["toggle_fullscreen_key"] = obj.toggle_fullscreen_key;
 }
 
@@ -32,6 +37,19 @@ void from_json(const json& j, DebugSettings& obj) {
   json_deserialize_if_exists(text_check_range);
   json_deserialize_if_exists(text_max_range);
   json_deserialize_if_exists(hide_imgui_key);
+  if (j.contains("stereo_mode")) {
+    const int mode = j.at("stereo_mode");
+    if (mode >= 0 && mode < static_cast<int>(StereoMode::MAX)) {
+      obj.stereo_mode = static_cast<StereoMode>(mode);
+    }
+  }
+  json_deserialize_if_exists(stereo_separation);
+  json_deserialize_if_exists(stereo_convergence);
+  obj.stereo_separation =
+      std::clamp(obj.stereo_separation, 0.f, DebugSettings::MAX_STEREO_SEPARATION);
+  obj.stereo_convergence =
+      std::clamp(obj.stereo_convergence, DebugSettings::MIN_STEREO_CONVERGENCE,
+                 DebugSettings::MAX_STEREO_CONVERGENCE);
   if (j.contains("toggle_fullscreen_key")) {
     j.at("toggle_fullscreen_key").get_to(obj.toggle_fullscreen_key);
   }

@@ -359,7 +359,7 @@ void GlowRenderer::add_sprite_pass_2(const SpriteGlowOutput& data, int sprite_id
     vtx[i].a = 0.f;
     vtx[i].x = x * step;  // start of our cell
     vtx[i].y = y * step;
-    vtx[i].z = 0;
+    vtx[i].z = data.second_clear_pos[0].z();
     vtx[i].w = 0;
   }
   vtx[1].x += step;

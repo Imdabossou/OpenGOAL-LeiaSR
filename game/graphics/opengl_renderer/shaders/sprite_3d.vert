@@ -170,7 +170,8 @@ void main() {
   // hack
   transformed.xyz *= transformed.w;
 
-  gl_Position = transformed;
+  // hud sprites stay on the surface of the screen
+  gl_Position = rendermode == 2 ? transformed : stereo_scene(transformed);
   // scissoring area adjust
   gl_Position.y *= SCISSOR_ADJUST;
 

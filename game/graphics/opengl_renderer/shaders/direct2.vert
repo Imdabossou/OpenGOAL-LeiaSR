@@ -19,6 +19,7 @@ void main() {
                     position_in.z / 0x800000 - 1., 1.0);
   // scissoring area adjust
   gl_Position.y *= SCISSOR_ADJUST;
+  gl_Position = stereo_screen(gl_Position);
   fragment_color = vec4(rgba_in.x, rgba_in.y, rgba_in.z, rgba_in.w * 2.);
   tex_coord = tex_coord_in;
   tex_info = byte_info.xy;

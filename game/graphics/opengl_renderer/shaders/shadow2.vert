@@ -32,6 +32,6 @@ void main() {
     transformed.y /= -(128);
     transformed.xyz *= transformed.w;
     transformed.y *= SCISSOR_ADJUST * HEIGHT_SCALE;
-    gl_Position = transformed;
+    gl_Position = stereo_scene(transformed);
   }
 }

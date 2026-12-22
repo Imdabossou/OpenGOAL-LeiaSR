@@ -1,5 +1,7 @@
 #include "ShadowRenderer.h"
 
+#include "game/graphics/opengl_renderer/stereo.h"
+
 #include <cfloat>
 
 #include "third-party/imgui/imgui.h"
@@ -431,7 +433,12 @@ void ShadowRenderer::draw(SharedRenderState* render_state, ScopedProfilerNode& p
   glEnable(GL_BLEND);
   glBlendEquation(GL_FUNC_ADD);
   glBlendFuncSeparate(GL_DST_COLOR, GL_ZERO, GL_ONE, GL_ZERO);
-  glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, (void*)(sizeof(u32) * (m_next_front_index - 6)));
+  {
+    // this covers the whole screen, so it must not be shifted for stereoscopic 3D.
+    stereo::ScopedFlat flat;
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT,
+                   (void*)(sizeof(u32) * (m_next_front_index - 6)));
+  }
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   prof.add_draw_call();
   prof.add_tri(2);

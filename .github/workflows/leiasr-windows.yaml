@@ -1,0 +1,17 @@
+name: LeiaSR Windows Build
+
+# Manual only: this fork doesn't build on each push.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/windows-build-clang.yaml
+    with:
+      cmakePreset: "Release-windows-clang-static"
+      cachePrefix: "leiasr"
+      uploadArtifacts: true
+    secrets: inherit

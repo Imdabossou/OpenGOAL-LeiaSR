@@ -51,5 +51,7 @@ void main() {
   transformed.y /= -(128);
   transformed.y *= HEIGHT_SCALE;
 
-  gl_Position = transformed;
+  // read the framebuffer at the place that is being covered in this eye
+  tex_coord.x = stereo_screen_u(tex_coord.x, transformed);
+  gl_Position = stereo_scene(transformed);
 }

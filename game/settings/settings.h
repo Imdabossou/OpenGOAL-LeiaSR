@@ -20,6 +20,9 @@ struct KeyWithModifiers {
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(KeyWithModifiers, key, modifiers)
 
+// saved in the settings file as a number, don't reorder.
+enum class StereoMode { OFF = 0, LEIASR = 1, SIDE_BY_SIDE = 2, MAX = 3 };
+
 struct DebugSettings {
   DebugSettings() = default;
 
@@ -36,6 +39,15 @@ struct DebugSettings {
   std::vector<DebugTextFilter> text_filters = {};
   bool text_check_range = false;
   float text_max_range = 0;
+
+  // stereoscopic 3D. separation is the shift of distant objects, as a fraction of half the screen's
+  // width. convergence is the distance in meters of objects that appear on the screen's surface.
+  static constexpr float MAX_STEREO_SEPARATION = 0.08f;
+  static constexpr float MIN_STEREO_CONVERGENCE = 0.5f;
+  static constexpr float MAX_STEREO_CONVERGENCE = 50.f;
+  StereoMode stereo_mode = StereoMode::OFF;
+  float stereo_separation = 0.02f;
+  float stereo_convergence = 5.f;
 
   u32 hide_imgui_key = SDLK_LALT;
 

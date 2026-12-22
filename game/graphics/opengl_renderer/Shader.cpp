@@ -4,6 +4,7 @@
 #include "common/util/Assert.h"
 #include "common/util/FileUtil.h"
 
+#include "game/graphics/opengl_renderer/stereo.h"
 #include "game/graphics/pipelines/opengl.h"
 
 Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(shader_name) {
@@ -21,6 +22,13 @@ Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(sha
   vert_src = std::regex_replace(vert_src, std::regex("SCISSOR_HEIGHT"), scissor_height);
   frag_src = std::regex_replace(frag_src, std::regex("SCISSOR_HEIGHT"), scissor_height);
   vert_src = std::regex_replace(vert_src, std::regex("SCISSOR_ADJUST"), "(" + scissor_adjust + ")");
+
+  // shaders that draw the scene use these functions to support stereoscopic 3D
+  if (vert_src.find("stereo_") != std::string::npos) {
+    const auto version_end = vert_src.find('\n', vert_src.find("#version"));
+    ASSERT(version_end != std::string::npos);
+    vert_src.insert(version_end + 1, stereo::SHADER_SOURCE);
+  }
 
   m_vert_shader = glCreateShader(GL_VERTEX_SHADER);
   const char* src = vert_src.c_str();
@@ -78,6 +86,11 @@ Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(sha
   GLint bonesLoc = glGetUniformBlockIndex(m_program, "ub_bones");
   if (bonesLoc != -1) {
     glUniformBlockBinding(m_program, bonesLoc, 1);
+  }
+
+  GLuint stereoLoc = glGetUniformBlockIndex(m_program, "ub_stereo");
+  if (stereoLoc != GL_INVALID_INDEX) {
+    glUniformBlockBinding(m_program, stereoLoc, stereo::UNIFORM_BINDING);
   }
 
   glDeleteShader(m_vert_shader);

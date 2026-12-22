@@ -26,6 +26,7 @@
 #include "game/graphics/opengl_renderer/ocean/OceanMidAndFar.h"
 #include "game/graphics/opengl_renderer/ocean/OceanNear.h"
 #include "game/graphics/opengl_renderer/sprite/Sprite3.h"
+#include "game/graphics/opengl_renderer/stereo.h"
 #include "game/graphics/pipelines/opengl.h"
 
 #include "third-party/imgui/imgui.h"
@@ -1360,86 +1361,23 @@ void OpenGLRenderer::render(DmaFollower dma,
                             const std::shared_ptr<const VideoFrame>& movie_frame,
                             u32 movie_caption_chain) {
   m_profiler.clear();
-  m_render_state.reset();
-  m_render_state.ee_main_memory = g_ee_main_mem;
-  m_render_state.offset_of_s7 = offset_of_s7();
 
-  {
-    g_current_renderer = "frame-setup";
-    auto prof = m_profiler.root()->make_scoped_child("frame-setup");
-    setup_frame(settings);
-    if (settings.gpu_sync) {
-      glFinish();
-    }
+  // for stereoscopic 3D, draw everything twice, with the camera moved to the position of each eye.
+  const bool is_stereo = stereo::g_output.begin_frame(settings.window_framebuffer_width,
+                                                      settings.window_framebuffer_height,
+                                                      !settings.internal_res_screenshot);
+  if (is_stereo) {
+    stereo::g_output.begin_eye(0);
+    m_is_last_pass = false;
+    render_pass(dma, settings, movie_frame, movie_caption_chain);
+    stereo::g_output.begin_eye(1);
   }
-
-  {
-    g_current_renderer = "loader";
-    auto prof = m_profiler.root()->make_scoped_child("loader");
-    if (m_last_pmode_alp == 0 && settings.pmode_alp_register != 0 && m_enable_fast_blackout_loads) {
-      // blackout, load everything and don't worry about frame rate
-      m_render_state.loader->update_blocking(*m_render_state.texture_pool);
-
-    } else {
-      m_render_state.loader->update(*m_render_state.texture_pool);
-    }
-  }
-
-  // render the buckets!
-  {
-    auto prof = m_profiler.root()->make_scoped_child("buckets");
-    if (movie_frame) {
-      g_current_renderer = "movie";
-      m_render_state.version = m_version;
-      m_render_state.frame_idx++;
-      glBindFramebuffer(GL_FRAMEBUFFER, m_render_state.render_fb);
-      glClearColor(0.0, 0.0, 0.0, 0.0);
-      glClear(GL_COLOR_BUFFER_BIT);
-      // letterboxing
-      constexpr float MOVIE_ASPECT = 16.f / 9.f;
-      const float display_aspect =
-          (float)m_render_state.draw_region_w / (float)m_render_state.draw_region_h;
-      int movie_w = m_render_state.render_fb_w;
-      int movie_h = m_render_state.render_fb_h;
-      if (display_aspect > MOVIE_ASPECT) {
-        movie_w = (int)(movie_w * MOVIE_ASPECT / display_aspect);
-      } else {
-        movie_h = (int)(movie_h * display_aspect / MOVIE_ASPECT);
-      }
-      glViewport((m_render_state.render_fb_w - movie_w) / 2,
-                 (m_render_state.render_fb_h - movie_h) / 2, movie_w, movie_h);
-      m_movie_renderer.draw(movie_frame, false, false, 1.f, &m_render_state, prof);
-      glViewport(0, 0, m_render_state.render_fb_w, m_render_state.render_fb_h);
-      if (movie_caption_chain) {
-        draw_movie_captions(movie_caption_chain, prof);
-      }
-    } else {
-      dispatch_buckets(dma, prof, settings.gpu_sync);
-    }
-    if (m_texture_animator) {
-      // if animation requests weren't made, assume the level is unloaded and the textures should
-      // reset.
-      m_texture_animator->clear_stale_textures(m_render_state.frame_idx);
-    }
-  }
-
-  // blit framebuffer so that it can be used as a texture by the game later
-  {
-    g_current_renderer = "blit-display";
-    auto prof = m_profiler.root()->make_scoped_child("blit-display");
-    blit_display(prof);
-  }
-
-  // apply effects done with PCRTC registers, as well as blit the framebuffer to the window and
-  // apply brightness/contrast
-  {
-    g_current_renderer = "pcrtc";
-    auto prof = m_profiler.root()->make_scoped_child("pcrtc");
-    do_pcrtc_effects(settings.pmode_alp_register, settings.brightness_contrast_color,
-                     settings.brightness_contrast_alpha, &m_render_state, prof);
-    if (settings.gpu_sync) {
-      glFinish();
-    }
+  m_is_last_pass = true;
+  render_pass(dma, settings, movie_frame, movie_caption_chain);
+  if (is_stereo) {
+    g_current_renderer = "stereo-present";
+    auto prof = m_profiler.root()->make_scoped_child("stereo-present");
+    stereo::g_output.present();
   }
 
   m_last_pmode_alp = settings.pmode_alp_register;
@@ -1534,6 +1472,97 @@ void OpenGLRenderer::render(DmaFollower dma,
   }
 
   g_current_renderer = "end";
+}
+
+/*!
+ * Draw a frame, or the image for a single eye if stereoscopic 3D is enabled.
+ */
+void OpenGLRenderer::render_pass(DmaFollower dma,
+                                 const RenderOptions& settings,
+                                 const std::shared_ptr<const VideoFrame>& movie_frame,
+                                 u32 movie_caption_chain) {
+  m_render_state.reset();
+  m_render_state.ee_main_memory = g_ee_main_mem;
+  m_render_state.offset_of_s7 = offset_of_s7();
+
+  {
+    g_current_renderer = "frame-setup";
+    auto prof = m_profiler.root()->make_scoped_child("frame-setup");
+    setup_frame(settings);
+    if (settings.gpu_sync) {
+      glFinish();
+    }
+  }
+
+  // only once per frame, so both eyes use the same data
+  if (!stereo::g_output.active() || !m_is_last_pass) {
+    g_current_renderer = "loader";
+    auto prof = m_profiler.root()->make_scoped_child("loader");
+    if (m_last_pmode_alp == 0 && settings.pmode_alp_register != 0 && m_enable_fast_blackout_loads) {
+      // blackout, load everything and don't worry about frame rate
+      m_render_state.loader->update_blocking(*m_render_state.texture_pool);
+
+    } else {
+      m_render_state.loader->update(*m_render_state.texture_pool);
+    }
+  }
+
+  // render the buckets!
+  {
+    auto prof = m_profiler.root()->make_scoped_child("buckets");
+    if (movie_frame) {
+      g_current_renderer = "movie";
+      m_render_state.version = m_version;
+      m_render_state.frame_idx++;
+      glBindFramebuffer(GL_FRAMEBUFFER, m_render_state.render_fb);
+      glClearColor(0.0, 0.0, 0.0, 0.0);
+      glClear(GL_COLOR_BUFFER_BIT);
+      // letterboxing
+      constexpr float MOVIE_ASPECT = 16.f / 9.f;
+      const float display_aspect =
+          (float)m_render_state.draw_region_w / (float)m_render_state.draw_region_h;
+      int movie_w = m_render_state.render_fb_w;
+      int movie_h = m_render_state.render_fb_h;
+      if (display_aspect > MOVIE_ASPECT) {
+        movie_w = (int)(movie_w * MOVIE_ASPECT / display_aspect);
+      } else {
+        movie_h = (int)(movie_h * display_aspect / MOVIE_ASPECT);
+      }
+      glViewport((m_render_state.render_fb_w - movie_w) / 2,
+                 (m_render_state.render_fb_h - movie_h) / 2, movie_w, movie_h);
+      m_movie_renderer.draw(movie_frame, false, false, 1.f, &m_render_state, prof);
+      glViewport(0, 0, m_render_state.render_fb_w, m_render_state.render_fb_h);
+      if (movie_caption_chain) {
+        draw_movie_captions(movie_caption_chain, prof);
+      }
+    } else {
+      dispatch_buckets(dma, prof, settings.gpu_sync);
+    }
+    if (m_texture_animator) {
+      // if animation requests weren't made, assume the level is unloaded and the textures should
+      // reset.
+      m_texture_animator->clear_stale_textures(m_render_state.frame_idx);
+    }
+  }
+
+  // blit framebuffer so that it can be used as a texture by the game later
+  {
+    g_current_renderer = "blit-display";
+    auto prof = m_profiler.root()->make_scoped_child("blit-display");
+    blit_display(prof);
+  }
+
+  // apply effects done with PCRTC registers, as well as blit the framebuffer to the window and
+  // apply brightness/contrast
+  {
+    g_current_renderer = "pcrtc";
+    auto prof = m_profiler.root()->make_scoped_child("pcrtc");
+    do_pcrtc_effects(settings.pmode_alp_register, settings.brightness_contrast_color,
+                     settings.brightness_contrast_alpha, &m_render_state, prof);
+    if (settings.gpu_sync) {
+      glFinish();
+    }
+  }
 }
 
 /*!
@@ -1733,6 +1762,7 @@ void OpenGLRenderer::dispatch_buckets_jak1(DmaFollower dma,
     auto bucket_prof = prof.make_scoped_child(renderer->name_and_id());
     g_current_renderer = renderer->name_and_id();
     // lg::info("Render: {} start", g_current_renderer);
+    stereo::g_output.set_scene_shift(!m_bucket_is_flat[bucket_id]);
     renderer->render(dma, &m_render_state, bucket_prof);
     if (sync_after_buckets) {
       auto pp = scoped_prof("finish");
@@ -1743,7 +1773,7 @@ void OpenGLRenderer::dispatch_buckets_jak1(DmaFollower dma,
     //  should have ended at the start of the next chain
     ASSERT(dma.current_tag_offset() == m_render_state.next_bucket);
     m_render_state.next_bucket += 16;
-    vif_interrupt_callback(bucket_id);
+    send_vif_interrupt(bucket_id);
     m_category_times[(int)m_bucket_categories[bucket_id]] += bucket_prof.get_elapsed_time();
 
     // hack to draw the collision mesh in the middle the drawing
@@ -1773,6 +1803,7 @@ void OpenGLRenderer::dispatch_buckets_jak2(DmaFollower dma,
     auto bucket_prof = prof.make_scoped_child(renderer->name_and_id());
     g_current_renderer = renderer->name_and_id();
     // lg::info("Render: {} start", g_current_renderer);
+    stereo::g_output.set_scene_shift(!m_bucket_is_flat[bucket_id]);
     renderer->render(dma, &m_render_state, bucket_prof);
     if (sync_after_buckets) {
       auto pp = scoped_prof("finish");
@@ -1783,7 +1814,7 @@ void OpenGLRenderer::dispatch_buckets_jak2(DmaFollower dma,
     //  should have ended at the start of the next chain
     ASSERT(dma.current_tag_offset() == m_render_state.next_bucket);
     m_render_state.next_bucket += 16;
-    vif_interrupt_callback(bucket_id + 1);
+    send_vif_interrupt(bucket_id + 1);
     m_category_times[(int)m_bucket_categories[bucket_id]] += bucket_prof.get_elapsed_time();
 
     // hack to draw the collision mesh in the middle the drawing
@@ -1793,7 +1824,7 @@ void OpenGLRenderer::dispatch_buckets_jak2(DmaFollower dma,
       m_collide_renderer.render(&m_render_state, p);
     }
   }
-  vif_interrupt_callback(m_bucket_renderers.size());
+  send_vif_interrupt(m_bucket_renderers.size());
 
   // TODO ending data.
 }
@@ -1815,6 +1846,7 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
     auto bucket_prof = prof.make_scoped_child(renderer->name_and_id());
     g_current_renderer = renderer->name_and_id();
     // lg::info("Render: {} start", g_current_renderer);
+    stereo::g_output.set_scene_shift(!m_bucket_is_flat[bucket_id]);
     renderer->render(dma, &m_render_state, bucket_prof);
     if (sync_after_buckets) {
       auto pp = scoped_prof("finish");
@@ -1825,7 +1857,7 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
     //  should have ended at the start of the next chain
     ASSERT(dma.current_tag_offset() == m_render_state.next_bucket);
     m_render_state.next_bucket += 16;
-    vif_interrupt_callback(bucket_id + 1);
+    send_vif_interrupt(bucket_id + 1);
     m_category_times[(int)m_bucket_categories[bucket_id]] += bucket_prof.get_elapsed_time();
 
     // hack to draw the collision mesh in the middle the drawing
@@ -1840,7 +1872,7 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
       m_blit_displays->apply_color_filter(&m_render_state, p);
     }
   }
-  vif_interrupt_callback(m_bucket_renderers.size());
+  send_vif_interrupt(m_bucket_renderers.size());
 
   // TODO ending data.
 }
@@ -1864,6 +1896,7 @@ void OpenGLRenderer::dispatch_buckets_jakx(DmaFollower dma,
     }
     auto bucket_prof = prof.make_scoped_child(renderer->name_and_id());
     g_current_renderer = renderer->name_and_id();
+    stereo::g_output.set_scene_shift(!m_bucket_is_flat[bucket_id]);
     renderer->render(dma, &m_render_state, bucket_prof);
     if (sync_after_buckets) {
       auto pp = scoped_prof("finish");
@@ -1873,7 +1906,7 @@ void OpenGLRenderer::dispatch_buckets_jakx(DmaFollower dma,
     //  should have ended at the start of the next chain
     ASSERT(dma.current_tag_offset() == m_render_state.next_bucket);
     m_render_state.next_bucket += 16;
-    vif_interrupt_callback(bucket_id + 1);
+    send_vif_interrupt(bucket_id + 1);
     m_category_times[(int)m_bucket_categories[bucket_id]] += bucket_prof.get_elapsed_time();
 
     // hack to draw the collision mesh in the middle the drawing
@@ -1897,7 +1930,17 @@ void OpenGLRenderer::dispatch_buckets_jakx(DmaFollower dma,
     }
   }
   m_render_state.select_viewport(-1);
-  vif_interrupt_callback(m_bucket_renderers.size());
+  send_vif_interrupt(m_bucket_renderers.size());
+}
+
+/*!
+ * Tell the game that a bucket is done. The game expects this once per frame, so skip it for the
+ * first eye.
+ */
+void OpenGLRenderer::send_vif_interrupt(int bucket_id) {
+  if (m_is_last_pass) {
+    vif_interrupt_callback(bucket_id);
+  }
 }
 
 /*!
@@ -2102,10 +2145,10 @@ void OpenGLRenderer::do_pcrtc_effects(float alp,
 
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_BLEND);
-  glViewport(render_state->draw_offset_x, render_state->draw_offset_y, render_state->draw_region_w,
-             render_state->draw_region_h);
+  glViewport(stereo::g_output.output_x() + render_state->draw_offset_x, render_state->draw_offset_y,
+             render_state->draw_region_w, render_state->draw_region_h);
   glBindTexture(GL_TEXTURE_2D, *window_blit_src->tex_id);
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, stereo::g_output.output_fbo());
 
   glBindVertexArray(screen_vao);
   glBindBuffer(GL_ARRAY_BUFFER, screen_vbo);

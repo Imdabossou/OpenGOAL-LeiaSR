@@ -46,7 +46,7 @@ void main() {
 
   // scissoring area adjust
   transformed.y *= SCISSOR_ADJUST * HEIGHT_SCALE;
-  gl_Position = transformed;
+  gl_Position = stereo_scene(transformed);
 
   // time of day lookup
   // start with the vertex color (only rgb, VIF filled in the 255.)

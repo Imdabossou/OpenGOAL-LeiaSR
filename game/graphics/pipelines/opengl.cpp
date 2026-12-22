@@ -23,6 +23,7 @@
 #include "game/graphics/gfx.h"
 #include "game/graphics/opengl_renderer/OpenGLRenderer.h"
 #include "game/graphics/opengl_renderer/debug_gui.h"
+#include "game/graphics/opengl_renderer/stereo.h"
 #include "game/graphics/screenshot.h"
 #include "game/graphics/texture/TexturePool.h"
 #include "game/runtime.h"
@@ -297,6 +298,9 @@ static std::shared_ptr<GfxDisplay> gl_make_display(int width,
 
   prof().begin_event("startup::sdl::create_GLDisplay");
   auto display = std::make_shared<GLDisplay>(window, gl_context, is_main);
+  if (is_main) {
+    stereo::g_output.set_window(window);
+  }
   display->set_imgui_visible(Gfx::g_debug_settings.show_imgui);
   prof().end_event();
 
@@ -438,6 +442,9 @@ void GLDisplay::draw_splash(int fb_w, int fb_h) {
 }
 
 GLDisplay::~GLDisplay() {
+  if (m_main) {
+    stereo::g_output.shutdown();
+  }
   if (m_splash_texture)
     glDeleteTextures(1, &m_splash_texture);
   if (m_splash_program)

@@ -77,6 +77,7 @@ set(RUNTIME_SOURCE
         graphics/opengl_renderer/opengl_utils.cpp
         graphics/opengl_renderer/MovieRenderer.cpp
         graphics/opengl_renderer/OpenGLRenderer.cpp
+        graphics/opengl_renderer/stereo.cpp
         graphics/opengl_renderer/Profiler.cpp
         graphics/opengl_renderer/ProgressRenderer.cpp
         graphics/opengl_renderer/SkyViewportRenderer.cpp
@@ -396,7 +397,7 @@ add_subdirectory(sound)
 # we build the runtime as a static library.
 add_library(runtime STATIC ${RUNTIME_SOURCE} "../third-party/glad/src/glad.c")
 
-target_link_libraries(runtime common fmt SDL3::SDL3 imgui discord-rpc sound stb_image libco libcurl)
+target_link_libraries(runtime common fmt SDL3::SDL3 imgui discord-rpc sound stb_image libco libcurl leiasr)
 if (WIN32)
     target_link_libraries(runtime mman)
 else ()

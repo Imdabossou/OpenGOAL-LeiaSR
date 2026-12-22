@@ -80,6 +80,11 @@ class OpenGLRenderer {
               u32 movie_caption_chain = 0);
 
  private:
+  void render_pass(DmaFollower dma,
+                   const RenderOptions& settings,
+                   const std::shared_ptr<const VideoFrame>& movie_frame,
+                   u32 movie_caption_chain);
+  void send_vif_interrupt(int bucket_id);
   void setup_frame(const RenderOptions& settings);
   void dispatch_buckets(DmaFollower dma, ScopedProfilerNode& prof, bool sync_after_buckets);
   void dispatch_buckets_jak1(DmaFollower dma, ScopedProfilerNode& prof, bool sync_after_buckets);
@@ -114,7 +119,19 @@ class OpenGLRenderer {
     m_bucket_categories.at((int)id) = cat;
     m_bucket_viewports.resize(m_bucket_renderers.size(), -1);
     m_bucket_viewports.at((int)id) = m_init_viewport;
+    m_bucket_is_flat.resize(m_bucket_renderers.size(), false);
+    m_bucket_is_flat.at((int)id) = is_flat_bucket(name);
     return ret;
+  }
+
+  static bool is_flat_bucket(const std::string& name) {
+    for (const char* prefix :
+         {"hud-draw", "progress", "screen-filter", "subtitle", "debug-no-zbuf", "debug-menu"}) {
+      if (name.starts_with(prefix)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   const std::vector<GLuint>* anim_slot_array() {
@@ -135,6 +152,10 @@ class OpenGLRenderer {
   // jak x: viewport that a bucket draws to, -1 for the whole screen
   std::vector<s8> m_bucket_viewports;
   int m_init_viewport = -1;
+  // stereoscopic 3D: buckets that only have 2D things, like menus.
+  std::vector<bool> m_bucket_is_flat;
+  // stereoscopic 3D: false when drawing the first eye
+  bool m_is_last_pass = true;
   class BlitDisplays* m_blit_displays = nullptr;
   MovieRenderer m_movie_renderer;
   std::unique_ptr<DirectRenderer> m_movie_caption_renderer;

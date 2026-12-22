@@ -1,0 +1,118 @@
+#pragma once
+
+/*!
+ * @file stereo.h
+ * Stereoscopic 3D output: renders the scene once per eye and presents the pair, either woven for a
+ * glasses-free LeiaSR display or as plain side-by-side.
+ */
+
+#include <string>
+
+#include "common/math/Vector.h"
+
+#include "game/graphics/pipelines/opengl.h"
+#include "game/settings/settings.h"
+
+struct SDL_Window;
+struct GoalBackgroundCameraData;
+
+namespace stereo {
+
+using Mode = game_settings::StereoMode;
+
+/*!
+ * How the game's projection maps distance to depth buffer values: ndc_z = a + b / w.
+ */
+struct Projection {
+  bool valid = false;
+  float a = 0;
+  float b = 0;
+  float w_per_meter = 0;
+};
+
+Projection projection_from_camera(const GoalBackgroundCameraData& camera);
+
+/*!
+ * Compute the values used by stereo_scene and stereo_screen in the vertex shaders.
+ * eye is -1 for left, 1 for right. separation is the shift of infinitely far objects in NDC, and
+ * convergence is the distance, in meters, that appears to be on the surface of the screen.
+ *  x: multiplies clip w, y: multiplies clip z, z: ndc z of things too close to be in the scene,
+ *  w: horizontal zoom, which hides the edge that would be uncovered by the shift.
+ */
+math::Vector4f shader_params(const Projection& proj,
+                             float eye,
+                             float separation,
+                             float convergence);
+
+// GLSL inserted in vertex shaders which use stereo.
+extern const char* const SHADER_SOURCE;
+constexpr int UNIFORM_BINDING = 8;
+
+/*!
+ * Owns the GL and LeiaSR objects. Must only be used on the graphics thread.
+ */
+class StereoOutput {
+ public:
+  void set_window(SDL_Window* window) { m_window = window; }
+
+  // Call once per frame. Returns true if this frame should be rendered once per eye.
+  bool begin_frame(int window_w, int window_h, bool allow);
+  // Call before drawing the scene for an eye (0 = left, 1 = right)
+  void begin_eye(int eye);
+  // Turn the shift on/off within an eye. Things drawn without it appear on the screen's surface.
+  void set_scene_shift(bool enable);
+  // Remember the projection used by the game.
+  void set_projection(const GoalBackgroundCameraData& camera);
+  // Show the finished pair in the window.
+  void present();
+  // Must be called while the GL context still exists.
+  void shutdown();
+
+  bool active() const { return m_active; }
+  // where the current eye's finished image should go
+  GLuint output_fbo() const { return m_active ? m_fbo : 0; }
+  int output_x() const { return m_active ? m_eye * m_width : 0; }
+
+  const std::string& status() const { return m_status; }
+  void retry_leiasr();
+
+ private:
+  void upload_params(const math::Vector4f& params);
+  bool update_target(int w, int h);
+  bool init_leiasr();
+  void shutdown_leiasr();
+  void weave();
+  void blit_side_by_side();
+
+  SDL_Window* m_window = nullptr;
+  bool m_active = false;
+  int m_eye = 0;
+  bool m_shift_enabled = true;
+  Projection m_projection;
+
+  GLuint m_ubo = 0;
+  GLuint m_fbo = 0;
+  GLuint m_tex = 0;
+  int m_width = 0;  // for a single eye
+  int m_height = 0;
+
+  void* m_sr_instance = nullptr;
+  void* m_sr_weaver = nullptr;
+  bool m_sr_failed = false;
+  std::string m_status = "Off";
+};
+
+extern StereoOutput g_output;
+
+/*!
+ * Draw something flat, for as long as this object exists.
+ */
+class ScopedFlat {
+ public:
+  ScopedFlat() { g_output.set_scene_shift(false); }
+  ~ScopedFlat() { g_output.set_scene_shift(true); }
+  ScopedFlat(const ScopedFlat&) = delete;
+  ScopedFlat& operator=(const ScopedFlat&) = delete;
+};
+
+}  // namespace stereo

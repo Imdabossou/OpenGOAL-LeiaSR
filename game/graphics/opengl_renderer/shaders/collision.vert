@@ -77,7 +77,7 @@ void main() {
   // hack
   transformed.xyz *= transformed.w;
 
-  gl_Position = transformed;
+  gl_Position = stereo_scene(transformed);
   // scissoring area adjust
   gl_Position.y *= SCISSOR_ADJUST * HEIGHT_SCALE;
 

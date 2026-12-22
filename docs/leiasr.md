@@ -1,0 +1,38 @@
+# Glasses-free 3D (LeiaSR)
+
+This fork adds real stereoscopic 3D to OpenGOAL, for LeiaSR displays such as the Samsung Odyssey 3D,
+Acer SpatialLabs and ASUS Spatial Vision. The game is drawn once for each eye, so the depth is real
+and not estimated from a 2D image. It is AI-assisted, unofficial, and not supported by the OpenGOAL
+team: please don't report problems with it to them.
+
+## Use it
+
+1. Install the LeiaSR runtime that came with the display, or from
+   [Leia](https://github.com/LeiaInc/LeiaSR-Runtime/releases), and check that its own demo works.
+2. Start the game and put it in fullscreen or borderless mode on the 3D display, at its native
+   resolution.
+3. Press `Left Alt` to show the menu bar, then open `Settings` > `Stereoscopic 3D`.
+4. Set `Mode` to `LeiaSR (glasses-free)`. The line below the sliders says if it is running, or why not.
+
+| Setting | What it does |
+|---|---|
+| Mode | `Off`, `LeiaSR`, or `Side-by-Side` (half width, for other 3D displays and for testing) |
+| Depth | The strength of the effect. Lower it if distant things look double. |
+| Screen Distance | Things at this distance are on the surface of the screen. Nearer things come out of it. |
+| Reconnect LeiaSR | Try again after connecting the display or starting the runtime |
+
+The settings are saved when the game is closed.
+
+## Good to know
+
+- Each frame is drawn twice, so it needs about twice the graphics power. Lower the game resolution or
+  MSAA if the frame rate drops.
+- Menus and subtitles stay flat, on the surface of the screen.
+- Pre-rendered videos are flat.
+- Jak 1 is the main target. Jak 2, Jak 3 and Jak X use the same code.
+
+## How it works
+
+See `game/graphics/opengl_renderer/stereo.h`. Vertex shaders that draw the scene call `stereo_scene` or
+`stereo_screen`, which move each vertex sideways by an amount that depends on its depth. This is the
+same as moving the camera with an off-axis projection. No game code (`goal_src`) is changed.
