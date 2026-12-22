@@ -38,13 +38,15 @@ Projection projection_from_camera(const GoalBackgroundCameraData& camera);
  * Compute the values used by stereo_scene and stereo_screen in the vertex shaders.
  * eye is -1 for left, 1 for right. separation is the shift of infinitely far objects in NDC, and
  * convergence is the distance, in meters, that appears to be on the surface of the screen.
- *  x: multiplies clip w, y: multiplies clip z, z: ndc z of things too close to be in the scene,
+ *  x: multiplies clip w, y: multiplies clip z, z: vertical zoom,
  *  w: horizontal zoom, which hides the edge that would be uncovered by the shift.
+ * keep_proportions uses the same zoom vertically. If not, things are stretched horizontally.
  */
 math::Vector4f shader_params(const Projection& proj,
                              float eye,
                              float separation,
-                             float convergence);
+                             float convergence,
+                             bool keep_proportions);
 
 // GLSL inserted in vertex shaders which use stereo.
 extern const char* const SHADER_SOURCE;

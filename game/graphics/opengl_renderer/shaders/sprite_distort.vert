@@ -25,5 +25,7 @@ void main() {
 
   // read the framebuffer at the place that is being covered in this eye
   tex_coord.x = stereo_screen_u(tex_coord.x, transformed);
+  // the fragment shader flips this and adds an offset
+  tex_coord.y = stereo_screen_v(tex_coord.y, SCISSOR_HEIGHT / 1024.0);
   gl_Position = stereo_scene(transformed);
 }

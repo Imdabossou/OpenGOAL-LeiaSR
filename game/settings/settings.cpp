@@ -23,6 +23,7 @@ void to_json(json& j, const DebugSettings& obj) {
   j["stereo_mode"] = static_cast<int>(obj.stereo_mode);
   json_serialize(stereo_separation);
   json_serialize(stereo_convergence);
+  json_serialize(stereo_keep_proportions);
   j["toggle_fullscreen_key"] = obj.toggle_fullscreen_key;
 }
 
@@ -45,11 +46,11 @@ void from_json(const json& j, DebugSettings& obj) {
   }
   json_deserialize_if_exists(stereo_separation);
   json_deserialize_if_exists(stereo_convergence);
+  json_deserialize_if_exists(stereo_keep_proportions);
   obj.stereo_separation =
       std::clamp(obj.stereo_separation, 0.f, DebugSettings::MAX_STEREO_SEPARATION);
-  obj.stereo_convergence =
-      std::clamp(obj.stereo_convergence, DebugSettings::MIN_STEREO_CONVERGENCE,
-                 DebugSettings::MAX_STEREO_CONVERGENCE);
+  obj.stereo_convergence = std::clamp(obj.stereo_convergence, DebugSettings::MIN_STEREO_CONVERGENCE,
+                                      DebugSettings::MAX_STEREO_CONVERGENCE);
   if (j.contains("toggle_fullscreen_key")) {
     j.at("toggle_fullscreen_key").get_to(obj.toggle_fullscreen_key);
   }

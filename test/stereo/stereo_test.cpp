@@ -148,53 +148,66 @@ int main(int, char** argv) {
   CHECK(out.begin_frame(1280, 720, true), "begin_frame");
   out.set_projection(c);
   float worst = 0, worst_pre = 0;
-  for (float m : {0.3f, 1.f, 5.f, 20.f, 300.f, 9000.f})
-    for (float side : {-.6f, 0.f, .45f}) {
-      float z = m * 4096.f, p[4] = {side * xr * z, .2f * yr * z, z, 0};
-      float x[3];
-      for (int k = 0; k < 3; k++) {
-        if (k == 2)
+  for (bool keep : {true, false})
+    for (float m : {0.3f, 1.f, 5.f, 20.f, 300.f, 9000.f})
+      for (float side : {-.6f, 0.f, .45f}) {
+        float z = m * 4096.f, p[4] = {side * xr * z, .2f * yr * z, z, 0};
+        set.stereo_keep_proportions = keep;
+        float x[3];
+        for (int k = 0; k < 3; k++) {
+          if (k == 2)
+            out.set_scene_shift(false);
+          else
+            out.begin_eye(k);
+          cam_uniforms(c, world);
+          Vector4f r = run(world, p, 3);
+          x[k] = r.x() / r.w();
+          CHECK(r.w() > 0, "w>0");
+          // what the game would send if it had transformed this itself
+          float zg = (r.z() / r.w() + 1) / 2, q[4];
           out.set_scene_shift(false);
-        else
-          out.begin_eye(k);
-        cam_uniforms(c, world);
-        Vector4f r = run(world, p, 3);
-        x[k] = r.x() / r.w();
-        CHECK(r.w() > 0, "w>0");
-        // what the game would send if it had transformed this itself
-        float zg = (r.z() / r.w() + 1) / 2, q[4];
-        out.set_scene_shift(false);
-        Vector4f flat = run(world, p, 3);
-        float fx = flat.x() / flat.w(), fy = flat.y() / flat.w();
-        if (k != 2)
-          out.begin_eye(k);
-        q[0] = fx / 16 + .5f;
-        q[1] = -fy / 32 / (512.f / 448) + .5f;
-        q[2] = zg;
-        for (GLuint pr : {pre, oce}) {
-          Vector4f o = run(pr, q, 3);
-          worst_pre = std::max(worst_pre, std::fabs(o.x() / o.w() - x[k]));
+          Vector4f flat = run(world, p, 3);
+          float fx = flat.x() / flat.w(), fy = flat.y() / flat.w();
+          const float zoom = keep && k != 2 ? 1.02f : 1.f;
+          const float y = r.y() / r.w();
+          worst = std::max(worst, std::fabs(fy * zoom - y));
+          if (k != 2)
+            out.begin_eye(k);
+          q[0] = fx / 16 + .5f;
+          q[1] = -fy / 32 / (512.f / 448) + .5f;
+          q[2] = zg;
+          for (GLuint pr : {pre, oce}) {
+            Vector4f o = run(pr, q, 3);
+            worst_pre = std::max(worst_pre, std::fabs(o.x() / o.w() - x[k]));
+            worst_pre = std::max(worst_pre, std::fabs(o.y() / o.w() - y));
+          }
         }
+        for (int k = 0; k < 2; k++) {
+          float e = k ? 1 : -1, want = x[2] * 1.02f + e * .02f * (1 - 5 / m);
+          worst = std::max(worst, std::fabs(want - x[k]));
+        }
+        if (side == 0 && keep)
+          printf("%7.1f m: disparity %+.4f %s\n", m, x[1] - x[0],
+                 m < 5   ? "(in front)"
+                 : m > 5 ? "(behind)"
+                         : "(on screen)");
       }
-      for (int k = 0; k < 2; k++) {
-        float e = k ? 1 : -1, want = x[2] * 1.02f + e * .02f * (1 - 5 / m);
-        worst = std::max(worst, std::fabs(want - x[k]));
-      }
-      if (side == 0)
-        printf("%7.1f m: disparity %+.4f %s\n", m, x[1] - x[0],
-               m < 5   ? "(in front)"
-               : m > 5 ? "(behind)"
-                       : "(on screen)");
-    }
   printf("max error, in 4K pixels: world %.4f, pre-transformed %.4f\n", worst * 1920,
          worst_pre * 1920);
   CHECK(worst * 1920 < .25f, "world error");
   CHECK(worst_pre * 1920 < .25f, "pre error");
+  set.stereo_keep_proportions = true;
   // 4. 2D things on top don't move, neither do flat buckets, and off means exactly unchanged
   out.begin_eye(1);
   float hud[4] = {.52f, .5f, 16777215.f / 16777216.f, 0};
   Vector4f h = run(pre, hud, 3);
   CHECK(std::fabs(h.x() - .32f) < 1e-5, "hud moved: %f", h.x());
+  hud[1] = .51f;
+  const float hud_y = run(pre, hud, 3).y();
+  hud[2] = .5f;
+  const float scene_y = run(pre, hud, 3).y();
+  CHECK(std::fabs(hud_y) > .1f && std::fabs(scene_y - hud_y * 1.02f) < 1e-5, "hud %f, scene %f",
+        hud_y, scene_y);
   out.set_scene_shift(false);
   float q[4] = {.52f, .5f, .3f, 0};
   CHECK(std::fabs(run(pre, q, 3).x() - .32f) < 1e-5, "flat moved");
@@ -206,8 +219,9 @@ int main(int, char** argv) {
     glLinkProgram(g);
     glUniformBlockBinding(g, glGetUniformBlockIndex(g, "ub_stereo"), stereo::UNIFORM_BINDING);
     for (float zn : {-.99f, -.5f, .3f})
-      for (int k = 0; k < 2; k++) {
-        out.begin_eye(k);
+      for (int k = 0; k < 4; k++) {
+        set.stereo_keep_proportions = k < 2;
+        out.begin_eye(k % 2);
         float u = .7f;
         float a[4] = {0, 0, (zn + 1) * 8388608.f, 0};
         glUseProgram(g);
@@ -219,6 +233,8 @@ int main(int, char** argv) {
         Vector4f o = run(pre, b, 3);
         CHECK(std::fabs(r.x() - (o.x() + 1) / 2) < 1e-4, "screen u %f vs %f", r.x(),
               (o.x() + 1) / 2);
+        const float v = 1 - 100 / 448.f, zoom = k < 2 ? 1.02f : 1.f;
+        CHECK(std::fabs(r.y() - ((v * 2 - 1) * zoom + 1) / 2) < 1e-4, "screen v %f", r.y());
       }
   }
   // 5. each eye goes in its own half, and is shown on the correct side

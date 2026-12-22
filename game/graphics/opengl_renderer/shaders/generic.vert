@@ -95,6 +95,7 @@ void main() {
   if (warp_sample_mode == 1) {
     // read the framebuffer at the place that is being covered in this eye
     tex_coord.x = stereo_screen_u(tex_coord.x, transformed);
+    tex_coord.y = stereo_screen_v(tex_coord.y, 0.5);
   }
   gl_Position = stereo_scene(transformed);
   // scissoring area adjust

@@ -48,6 +48,7 @@ struct DebugSettings {
   StereoMode stereo_mode = StereoMode::OFF;
   float stereo_separation = 0.02f;
   float stereo_convergence = 5.f;
+  bool stereo_keep_proportions = true;
 
   u32 hide_imgui_key = SDLK_LALT;
 

@@ -1,7 +1,42 @@
-> [!NOTE]
-> This is an unofficial fork of [OpenGOAL](https://github.com/open-goal/jak-project) that adds
-> glasses-free 3D for LeiaSR displays. See [docs/leiasr.md](docs/leiasr.md). It is AI-assisted and not
-> supported by the OpenGOAL team, so please don't report problems with it to them.
+# OpenGOAL LeiaSR
+
+Play the PC port of Jak and Daxter in glasses-free 3D on a LeiaSR display, such as the Samsung Odyssey 3D,
+Acer SpatialLabs or ASUS Spatial Vision.
+
+This is an unofficial, AI-assisted fork of [OpenGOAL](https://github.com/open-goal/jak-project). The
+OpenGOAL team doesn't support it, so please report problems
+[here](https://github.com/Imdabossou/OpenGOAL-LeiaSR/issues) and not to them.
+
+## What this version adds
+
+- **Real 3D:** the game is drawn once for each eye, so the depth comes from the game world and isn't
+  guessed from a flat picture.
+- **LeiaSR output:** switches the display to 3D and follows your eyes, using the LeiaSR software that is
+  installed on the PC.
+- **Side-by-side output:** for other 3D displays, or to try it without one.
+- **3D settings in the game:** press `Left Alt`, then open `Settings` > `Stereoscopic 3D` to change the
+  strength of the depth and what appears level with the screen.
+- **Flat menus and subtitles**, so that text stays easy to read.
+- **Copy Report** button, which explains why 3D isn't working.
+
+With 3D off, it plays like the normal OpenGOAL. The game's own code isn't changed.
+
+## Does it work?
+
+It is a test version. It has been reported working on a Samsung Odyssey 3D (G90XF) with LeiaSR 1.39.2,
+which is a developer preview. Support for the normal LeiaSR (1.34) is included, but not yet confirmed on a
+real display. Jak 1 is the main target. Jak 2 and 3 use the same 3D code.
+
+## Download
+
+Get the Windows zip from [Releases](https://github.com/Imdabossou/OpenGOAL-LeiaSR/releases), and follow
+the [setup guide](docs/leiasr.md). No game files are included: you need a disc image made from your own
+copy of the game. Drawing everything twice needs about twice the graphics power.
+
+---
+
+*Everything below is the original OpenGOAL README. Its links, videos and Discord belong to the OpenGOAL
+project.*
 
 <p align="center">
   <img width="500" height="100%" src="./docs/img/logo-text-colored-new.png">

@@ -34,30 +34,37 @@ layout (std140) uniform ub_stereo {
   vec4 stereo_params;
 };
 
+// The game uses depths up to 16760631 for the scene (see update-math-camera), and larger ones to
+// put 2D things on top of it.
+const float STEREO_MAX_SCENE_Z = 16761000.0 / 8388608.0 - 1.0;
+
 // for vertices in the scene
 vec4 stereo_scene(vec4 pos) {
   pos.x = pos.x * stereo_params.w + pos.w * stereo_params.x + pos.z * stereo_params.y;
+  pos.y *= stereo_params.z;
   return pos;
 }
 
 // for vertices which the game has transformed. These may also be 2D things, drawn at the near plane.
 vec4 stereo_screen(vec4 pos) {
-  return pos.z > stereo_params.z * pos.w ? pos : stereo_scene(pos);
+  return pos.z > STEREO_MAX_SCENE_Z * pos.w ? pos : stereo_scene(pos);
 }
 
 // for texture coordinates which refer to a point on the screen, drawn by a vertex at pos.
 float stereo_screen_u(float u, vec4 pos) {
   return stereo_scene(vec4(u * 2.0 - 1.0, 0.0, pos.z / pos.w, 1.0)).x * 0.5 + 0.5;
 }
+
+// the same, for the vertical one. center is the value of v at the middle of the screen.
+float stereo_screen_v(float v, float center) {
+  return v + (v - center) * (stereo_params.z - 1.0);
+}
 )";
 
 namespace {
 constexpr float METER = 4096.f;
 constexpr float DEPTH_SCALE = 8388608.f;
-// The game uses depths up to 16760631 for the scene (see update-math-camera), and larger ones to
-// put 2D things on top of it.
-constexpr float MAX_SCENE_Z = 16761000.f / DEPTH_SCALE - 1.f;
-constexpr math::Vector4f FLAT_PARAMS(0.f, 0.f, 2.f, 1.f);
+constexpr math::Vector4f FLAT_PARAMS(0.f, 0.f, 1.f, 1.f);
 }  // namespace
 
 Projection projection_from_camera(const GoalBackgroundCameraData& camera) {
@@ -79,14 +86,15 @@ Projection projection_from_camera(const GoalBackgroundCameraData& camera) {
 math::Vector4f shader_params(const Projection& proj,
                              float eye,
                              float separation,
-                             float convergence) {
+                             float convergence,
+                             bool keep_proportions) {
   if (!proj.valid) {
     return FLAT_PARAMS;
   }
   // shift = eye * separation * (1 - convergence_w / w), with 1 / w = (ndc_z - a) / b
   const float scale = convergence * proj.w_per_meter / proj.b;
   return math::Vector4f(eye * separation * (1.f + scale * proj.a), -eye * separation * scale,
-                        MAX_SCENE_Z, 1.f + separation);
+                        keep_proportions ? 1.f + separation : 1.f, 1.f + separation);
 }
 
 bool StereoOutput::update_target(int w, int h) {
@@ -180,7 +188,8 @@ void StereoOutput::set_scene_shift(bool enable) {
   m_shift_enabled = enable;
   const auto& settings = Gfx::g_debug_settings;
   upload_params(enable ? shader_params(m_projection, m_eye == 0 ? -1.f : 1.f,
-                                       settings.stereo_separation, settings.stereo_convergence)
+                                       settings.stereo_separation, settings.stereo_convergence,
+                                       settings.stereo_keep_proportions)
                        : FLAT_PARAMS);
 }
 

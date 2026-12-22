@@ -202,6 +202,7 @@ void OpenGlDebugGui::draw(const DmaStats& dma_stats) {
         ImGui::SliderFloat("Screen Distance (m)", &settings.stereo_convergence,
                            settings.MIN_STEREO_CONVERGENCE, settings.MAX_STEREO_CONVERGENCE, "%.1f",
                            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        ImGui::Checkbox("Keep Proportions", &settings.stereo_keep_proportions);
         ImGui::TextUnformatted(stereo::g_output.status().c_str());
         if (settings.stereo_mode == stereo::Mode::LEIASR) {
           if (ImGui::Button("Reconnect LeiaSR")) {
