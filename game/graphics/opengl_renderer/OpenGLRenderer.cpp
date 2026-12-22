@@ -1361,6 +1361,7 @@ void OpenGLRenderer::render(DmaFollower dma,
                             const std::shared_ptr<const VideoFrame>& movie_frame,
                             u32 movie_caption_chain) {
   m_profiler.clear();
+  m_category_times.fill(0);
 
   // for stereoscopic 3D, draw everything twice, with the camera moved to the position of each eye.
   const bool is_stereo = stereo::g_output.begin_frame(settings.window_framebuffer_width,
@@ -1371,13 +1372,20 @@ void OpenGLRenderer::render(DmaFollower dma,
     m_is_last_pass = false;
     render_pass(dma, settings, movie_frame, movie_caption_chain);
     stereo::g_output.begin_eye(1);
+    // some effects use the previous frame, so each eye needs its own framebuffer.
+    swap_eye_framebuffers();
   }
   m_is_last_pass = true;
   render_pass(dma, settings, movie_frame, movie_caption_chain);
   if (is_stereo) {
+    swap_eye_framebuffers();
     g_current_renderer = "stereo-present";
     auto prof = m_profiler.root()->make_scoped_child("stereo-present");
     stereo::g_output.present();
+  } else if (m_second_eye_fbo_state.render_fbo) {
+    m_second_eye_fbo_state.resources.render_buffer.clear();
+    m_second_eye_fbo_state.resources.resolve_buffer.clear();
+    m_second_eye_fbo_state.render_fbo = nullptr;
   }
 
   m_last_pmode_alp = settings.pmode_alp_register;
@@ -1410,6 +1418,11 @@ void OpenGLRenderer::render(DmaFollower dma,
       x = m_render_state.draw_offset_x;
       y = m_render_state.draw_offset_y;
       fbo_id = 0;  // window
+      if (is_stereo) {
+        // the window has both eyes mixed together, so use the left eye.
+        fbo_id = stereo::g_output.output_fbo();
+        read_buffer = GL_COLOR_ATTACHMENT0;
+      }
     }
     finish_screenshot(settings.screenshot_path, w, h, x, y, fbo_id, read_buffer,
                       settings.quick_screenshot);
@@ -1472,6 +1485,16 @@ void OpenGLRenderer::render(DmaFollower dma,
   }
 
   g_current_renderer = "end";
+}
+
+void OpenGLRenderer::swap_eye_framebuffers() {
+  std::swap(m_fbo_state, m_second_eye_fbo_state);
+  // these point inside of the state, so they need to be updated
+  for (auto* state : {&m_fbo_state, &m_second_eye_fbo_state}) {
+    if (state->render_fbo) {
+      state->render_fbo = &state->resources.render_buffer;
+    }
+  }
 }
 
 /*!
@@ -1726,7 +1749,6 @@ void OpenGLRenderer::dispatch_buckets_jak1(DmaFollower dma,
                                            bool sync_after_buckets) {
   // The first thing the DMA chain should be a call to a common default-registers chain.
   // this chain resets the state of the GS. After this is buckets
-  m_category_times.fill(0);
 
   m_render_state.buckets_base =
       dma.current_tag_offset() + 16;  // offset by 1 qw for the initial call
@@ -1791,7 +1813,6 @@ void OpenGLRenderer::dispatch_buckets_jak2(DmaFollower dma,
                                            bool sync_after_buckets) {
   // The first thing the DMA chain should be a call to a common default-registers chain.
   // this chain resets the state of the GS. After this is buckets
-  m_category_times.fill(0);
 
   m_render_state.buckets_base = dma.current_tag_offset();  // starts at 0 in jak 2
   m_render_state.next_bucket = m_render_state.buckets_base + 16;
@@ -1834,7 +1855,6 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
                                            bool sync_after_buckets) {
   // The first thing the DMA chain should be a call to a common default-registers chain.
   // this chain resets the state of the GS. After this is buckets
-  m_category_times.fill(0);
 
   m_render_state.buckets_base = dma.current_tag_offset();  // starts at 0 in jak 2
   m_render_state.next_bucket = m_render_state.buckets_base + 16;
@@ -1880,8 +1900,6 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
 void OpenGLRenderer::dispatch_buckets_jakx(DmaFollower dma,
                                            ScopedProfilerNode& prof,
                                            bool sync_after_buckets) {
-  m_category_times.fill(0);
-
   m_render_state.buckets_base = dma.current_tag_offset();
   m_render_state.next_bucket = m_render_state.buckets_base + 16;
   m_render_state.bucket_for_vis_copy = (int)jakx::BucketId::BUCKET2;
@@ -2114,8 +2132,8 @@ void OpenGLRenderer::finish_screenshot(const std::string& output_name,
   }
 
   file_util::write_rgba_png(output_name, buffer.data(), width, height);
-  glReadBuffer(oldreadbuf);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, oldbuf);
+  glReadBuffer(oldreadbuf);
 }
 
 void OpenGLRenderer::do_pcrtc_effects(float alp,

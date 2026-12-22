@@ -15,3 +15,25 @@ jobs:
       cachePrefix: "leiasr"
       uploadArtifacts: true
     secrets: inherit
+
+  # The changed shaders are in the data folder, so the programs alone are not enough.
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: opengoal-windows-leiasr
+          path: bin
+      - name: Package
+        run: |
+          bash ./.github/scripts/releases/extract_build_windows.sh ./package ./bin ./
+          cp docs/leiasr.md ./package/README-LeiaSR.md
+          test -f ./package/data/game/graphics/opengl_renderer/shaders/tfrag3.vert
+      - uses: actions/upload-artifact@v7
+        with:
+          name: opengoal-leiasr-windows-package
+          path: ./package
+          if-no-files-found: error

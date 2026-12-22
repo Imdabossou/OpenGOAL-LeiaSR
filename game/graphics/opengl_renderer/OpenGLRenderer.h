@@ -84,6 +84,7 @@ class OpenGLRenderer {
                    const RenderOptions& settings,
                    const std::shared_ptr<const VideoFrame>& movie_frame,
                    u32 movie_caption_chain);
+  void swap_eye_framebuffers();
   void send_vif_interrupt(int bucket_id);
   void setup_frame(const RenderOptions& settings);
   void dispatch_buckets(DmaFollower dma, ScopedProfilerNode& prof, bool sync_after_buckets);
@@ -178,6 +179,7 @@ class OpenGLRenderer {
 
     Fbo* render_fbo = nullptr;  // the selected fbo from the three above to use for rendering
   } m_fbo_state;
+  FboState m_second_eye_fbo_state;  // only used for stereoscopic 3D
 
   GLuint screen_vao = 0;  // vertex array object for a screen-space draw
   GLuint screen_vbo = 0;  // vertex buffer object for a screen-space draw

@@ -69,6 +69,7 @@ class StereoOutput {
   void shutdown();
 
   bool active() const { return m_active; }
+  bool is_left_eye() const { return m_active && m_eye == 0; }
   // where the current eye's finished image should go
   GLuint output_fbo() const { return m_active ? m_fbo : 0; }
   int output_x() const { return m_active ? m_eye * m_width : 0; }

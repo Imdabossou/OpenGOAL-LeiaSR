@@ -44,6 +44,9 @@ class BlitDisplays : public BucketRenderer {
 
  private:
   std::unique_ptr<FramebufferCopier> m_copier;
+  // stereoscopic 3D: the left eye's version of m_copier, which then has the right eye.
+  FramebufferCopier m_left_eye_copier;
+  bool m_left_eye_copy_valid = false;
   FramebufferCopier m_blur_old_copier;
   FramebufferCopier m_blur_new_copier;
   GpuTexture* m_gpu_tex;

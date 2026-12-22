@@ -3,6 +3,7 @@
 #include "common/log/log.h"
 
 #include "game/graphics/opengl_renderer/Fbo.h"
+#include "game/graphics/opengl_renderer/stereo.h"
 
 BlitDisplays::BlitDisplays(const std::string& name, int my_id) : BucketRenderer(name, my_id) {}
 
@@ -48,6 +49,11 @@ void BlitDisplays::render(DmaFollower& dma,
           // copy buffer texture -> custom texture
           m_copier->copy_now(render_state->render_fb_w, render_state->render_fb_h,
                              render_state->render_fb);
+          if (stereo::g_output.is_left_eye()) {
+            m_left_eye_copier.copy_now(render_state->render_fb_w, render_state->render_fb_h,
+                                       render_state->render_fb);
+          }
+          m_left_eye_copy_valid = stereo::g_output.active();
           m_gpu_tex->w = render_state->render_fb_w;
           m_gpu_tex->h = render_state->render_fb_h;
           render_state->texture_pool->move_existing_to_vram(m_gpu_tex, m_tbp);
@@ -114,10 +120,12 @@ void BlitDisplays::render(DmaFollower& dma,
 
 void BlitDisplays::do_copy_back(SharedRenderState* render_state, ScopedProfilerNode& prof) {
   if (m_copy_back_pending) {
-    if (render_state->render_fb_w == m_copier->width() &&
-        render_state->render_fb_h == m_copier->height()) {
-      m_copier->copy_back_now(render_state->render_fb_w, render_state->render_fb_h,
-                              render_state->render_fb);
+    auto& copier =
+        stereo::g_output.is_left_eye() && m_left_eye_copy_valid ? m_left_eye_copier : *m_copier;
+    if (render_state->render_fb_w == copier.width() &&
+        render_state->render_fb_h == copier.height()) {
+      copier.copy_back_now(render_state->render_fb_w, render_state->render_fb_h,
+                           render_state->render_fb);
     }
     m_copy_back_pending = false;
   } else if (m_zoom_blur_pending) {
