@@ -182,7 +182,18 @@ std::optional<std::string> try_get_project_path_from_path(const std::string& pat
  * See if the current executable is somewhere in jak-project/. If so, return the path to jak-project
  */
 std::optional<std::string> try_get_jak_project_path() {
-  return try_get_project_path_from_path(get_current_executable_path());
+  const auto exe_path = get_current_executable_path();
+  if (auto path = try_get_project_path_from_path(exe_path)) {
+    return path;
+  }
+  // a fork can have another name, so look for the folders of the repository instead.
+  for (auto dir = fs::path(exe_path).parent_path(); dir.has_relative_path();
+       dir = dir.parent_path()) {
+    if (fs::is_directory(dir / "goal_src") && fs::is_directory(dir / "decompiler" / "config")) {
+      return dir.string();
+    }
+  }
+  return {};
 }
 
 std::optional<fs::path> try_get_data_dir(bool skip_logs) {
