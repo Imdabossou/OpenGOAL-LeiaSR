@@ -31,6 +31,11 @@ jobs:
         run: |
           bash ./.github/scripts/releases/extract_build_windows.sh ./package ./bin ./
           cp docs/leiasr.md ./package/README-LeiaSR.md
+          cp LICENSE ./package/LICENSE.txt
+          cp third-party/leiasr/LICENSE.txt ./package/LICENSE-LeiaSR.txt
+          cp third-party/ffmpeg/COPYING.LGPLv2.1 ./package/LICENSE-FFmpeg.txt
+          # empty folders are left out of artifacts, but the programs need this one.
+          echo "Log files go here." > ./package/data/log/README.txt
           test -f ./package/data/game/graphics/opengl_renderer/shaders/tfrag3.vert
       - uses: actions/upload-artifact@v7
         with:
