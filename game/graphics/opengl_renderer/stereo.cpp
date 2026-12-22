@@ -13,9 +13,13 @@
 #ifndef __APPLE__
 #define STEREO_HAS_LEIASR
 // not sr/sr.h, which includes the DirectX headers
+#include "sr/sr_display.h"
 #include "sr/sr_gl.h"
 #include "sr/sr_instance.h"
+#include "sr/sr_lens.h"
 #include "sr/sr_weaver.h"
+// from sr/sr_loader.h, which also includes the DirectX headers
+extern "C" const char* SR_CALL srGetLastLoaderError(void);
 #endif
 
 namespace stereo {
@@ -136,6 +140,7 @@ bool StereoOutput::begin_frame(int window_w, int window_h, bool allow) {
 
   if (mode == Mode::OFF) {
     m_sr_failed = false;
+    m_sr_restarts = 0;
     m_status = "Off";
   } else if (allow && window_w > 0 && window_h > 0) {
     bool ready = true;
@@ -229,6 +234,7 @@ void StereoOutput::shutdown() {
 void StereoOutput::retry_leiasr() {
   shutdown_leiasr();
   m_sr_failed = false;
+  m_sr_restarts = 0;
 }
 
 #ifdef STEREO_HAS_LEIASR
@@ -236,7 +242,8 @@ void StereoOutput::retry_leiasr() {
 bool StereoOutput::init_leiasr() {
   auto fail = [&](const char* step, SrResult result) {
     m_status = fmt::format("LeiaSR not available: {} ({})", step, srResultToString(result));
-    lg::error("[stereo] {}", m_status);
+    m_report = fmt::format("{}\nLoader: {}", m_status, srGetLastLoaderError());
+    lg::error("[stereo] {}", m_report);
     shutdown_leiasr();
     m_sr_failed = true;  // don't retry each frame, this can be slow.
     return false;
@@ -279,14 +286,113 @@ bool StereoOutput::init_leiasr() {
     return fail("could not start eye tracking", result);
   }
 
-  char version[64] = {};
-  srGetRuntimeVersion(instance, version, sizeof(version));
-  m_status = fmt::format("LeiaSR running (runtime {})", version);
-  lg::info("[stereo] {}", m_status);
+  m_status = "LeiaSR is starting";
+  m_next_lens_check = SDL_GetTicks() + 1000;
   return true;
 }
 
+// A running weaver doesn't mean that the display is in 3D mode. Check it, ask again if needed, and
+// tell the user what is wrong.
+void StereoOutput::check_lens() {
+  const u64 now = SDL_GetTicks();
+  if (now < m_next_lens_check) {
+    return;
+  }
+  m_next_lens_check = now + 1000;
+  auto instance = (SrInstance)m_sr_instance;
+
+  // the display
+  if (!m_sr_display) {
+    SrDisplayCreateInfo info = {};
+    SrDisplay display = nullptr;
+    if (SR_SUCCEEDED(srCreateDisplay(instance, &info, &display))) {
+      m_sr_display = display;
+    }
+  }
+  SrBool32 valid = SR_FALSE;
+  SrRecti area = {};
+  if (m_sr_display) {
+    srDisplayIsValid((SrDisplay)m_sr_display, &valid);
+    srDisplayGetLocation((SrDisplay)m_sr_display, &area);
+  }
+  const bool found = valid && area.right > area.left && area.bottom > area.top;
+  int x = 0, y = 0, w = 0, h = 0;
+  SDL_GetWindowPosition(m_window, &x, &y);
+  SDL_GetWindowSizeInPixels(m_window, &w, &h);
+  const bool on_display =
+      x < area.right && x + w > area.left && y < area.bottom && y + h > area.top;
+
+  // the lens
+  SrResult lens_result = SR_SUCCESS;
+  if (!m_sr_lens) {
+    SrLensCreateInfo info = {};
+    SrLens lens = nullptr;
+    lens_result = srCreateLens(instance, &info, &lens);
+    if (SR_SUCCEEDED(lens_result)) {
+      m_sr_lens = lens;
+    }
+  }
+  SrBool32 wanted = SR_FALSE, on = SR_FALSE;
+  if (m_sr_lens) {
+    auto lens = (SrLens)m_sr_lens;
+    srLensIsEnabled(lens, &on);
+    srLensIsEnabledByPreference(lens, &wanted);
+    if (!on && !wanted && found && on_display) {
+      lens_result = srLensEnable(lens);
+    }
+  }
+
+  std::string status;
+  if (on) {
+    status = "LeiaSR is running, and the display is in 3D mode";
+    m_next_lens_check = now + 10000;  // asking can take some time, so do it less often.
+  } else if (!m_sr_lens) {
+    // If the service was too slow to answer, this instance never gets a lens: it needs a new one.
+    constexpr int MAX_RESTARTS = 5;
+    if (m_sr_restarts < MAX_RESTARTS) {
+      m_sr_restarts++;
+      lg::warn("[stereo] no lens ({}), restarting LeiaSR", srResultToString(lens_result));
+      shutdown_leiasr();
+      return;
+    }
+    status =
+        "LeiaSR can't control the 3D lens. Is its service running, and the USB cable connected?";
+  } else if (!found) {
+    status = "LeiaSR can't find the 3D display. Is its USB cable connected?";
+  } else if (!on_display) {
+    status = "The game is on another screen. Move it to the 3D display";
+  } else {
+    status = "Asked the display to switch to 3D, but it is still in 2D mode";
+  }
+
+  char version[64] = {};
+  srGetRuntimeVersion(instance, version, sizeof(version));
+  SrConnectionState connection = (SrConnectionState)0;
+  srInstanceGetConnectionState(instance, &connection);
+  auto report = fmt::format(
+      "{}\nRuntime: {}\nConnection: {}\nLens: created {}, wanted {}, on {}, last result {}, "
+      "restarts {}\nDisplay: valid {}, {},{} to {},{}\nWindow: {},{} size {}x{}, flags 0x{:x}\n"
+      "Image: {}x{} for each eye\nGraphics: {}",
+      status, version, (int)connection, m_sr_lens != nullptr, wanted != 0, on != 0,
+      srResultToString(lens_result), m_sr_restarts, valid != 0, area.left, area.top, area.right,
+      area.bottom, x, y, w, h, (u64)SDL_GetWindowFlags(m_window), m_width, m_height,
+      (const char*)glGetString(GL_RENDERER));
+  if (status != m_status) {
+    lg::info("[stereo] {}", report);
+  }
+  m_status = status;
+  m_report = report;
+}
+
 void StereoOutput::shutdown_leiasr() {
+  if (m_sr_lens) {
+    srDestroyLens((SrLens)m_sr_lens);
+    m_sr_lens = nullptr;
+  }
+  if (m_sr_display) {
+    srDestroyDisplay((SrDisplay)m_sr_display);
+    m_sr_display = nullptr;
+  }
   if (m_sr_weaver) {
     srDestroyWeaver((SrWeaver)m_sr_weaver);
     m_sr_weaver = nullptr;
@@ -340,8 +446,11 @@ void StereoOutput::weave() {
   if (SR_FAILED(result)) {
     m_status = fmt::format("LeiaSR stopped: {}", srResultToString(result));
     lg::error("[stereo] {}", m_status);
+    m_report = m_status;
     shutdown_leiasr();
     m_sr_failed = true;
+  } else {
+    check_lens();
   }
 }
 
@@ -354,6 +463,7 @@ bool StereoOutput::init_leiasr() {
 }
 void StereoOutput::shutdown_leiasr() {}
 void StereoOutput::weave() {}
+void StereoOutput::check_lens() {}
 
 #endif
 

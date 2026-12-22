@@ -2,6 +2,7 @@
 # Build gk first (Ninja and clang), then: build_test.sh <repo> <workdir>, with absolute paths.
 # Run: SDL_VIDEO_DRIVER=offscreen <workdir>/stereo_test <repo>
 #      SDL_VIDEO_DRIVER=offscreen <workdir>/render_test <repo> <workdir>
+#      SDL_VIDEO_DRIVER=offscreen <workdir>/lens_test
 set -e
 cd "$1/build"
 build() {
@@ -11,5 +12,6 @@ build() {
   eval "$L"
 }
 build "$1" "$2" stereo_test &
+build "$1" "$2" lens_test &
 build "$1" "$2" render_test
-wait $!
+wait

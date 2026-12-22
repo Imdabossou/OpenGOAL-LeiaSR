@@ -75,6 +75,8 @@ class StereoOutput {
   int output_x() const { return m_active ? m_eye * m_width : 0; }
 
   const std::string& status() const { return m_status; }
+  // details for a bug report
+  const std::string& report() const { return m_report; }
   void retry_leiasr();
 
  private:
@@ -83,6 +85,7 @@ class StereoOutput {
   bool init_leiasr();
   void shutdown_leiasr();
   void weave();
+  void check_lens();
   void blit_side_by_side();
 
   SDL_Window* m_window = nullptr;
@@ -99,7 +102,12 @@ class StereoOutput {
 
   void* m_sr_instance = nullptr;
   void* m_sr_weaver = nullptr;
+  void* m_sr_display = nullptr;
+  void* m_sr_lens = nullptr;
   bool m_sr_failed = false;
+  int m_sr_restarts = 0;
+  u64 m_next_lens_check = 0;  // in ms
+  std::string m_report;
   std::string m_status = "Off";
 };
 

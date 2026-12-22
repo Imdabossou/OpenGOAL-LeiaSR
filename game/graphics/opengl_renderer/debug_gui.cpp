@@ -203,8 +203,14 @@ void OpenGlDebugGui::draw(const DmaStats& dma_stats) {
                            settings.MIN_STEREO_CONVERGENCE, settings.MAX_STEREO_CONVERGENCE, "%.1f",
                            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         ImGui::TextUnformatted(stereo::g_output.status().c_str());
-        if (settings.stereo_mode == stereo::Mode::LEIASR && ImGui::Button("Reconnect LeiaSR")) {
-          stereo::g_output.retry_leiasr();
+        if (settings.stereo_mode == stereo::Mode::LEIASR) {
+          if (ImGui::Button("Reconnect LeiaSR")) {
+            stereo::g_output.retry_leiasr();
+          }
+          ImGui::SameLine();
+          if (ImGui::Button("Copy Report")) {
+            ImGui::SetClipboardText(stereo::g_output.report().c_str());
+          }
         }
         ImGui::TreePop();
       }

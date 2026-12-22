@@ -30,6 +30,7 @@ No game files are included: you need a disc image (`.iso`) made from your own co
 | Depth | The strength of the effect. Lower it if distant things look double. |
 | Screen Distance | Things at this distance are on the surface of the screen. Nearer things come out of it. |
 | Reconnect LeiaSR | Try again after connecting the display or starting the runtime |
+| Copy Report | Copies the details of the connection to the display, to paste in a bug report |
 
 The settings are saved when the game is closed.
 
