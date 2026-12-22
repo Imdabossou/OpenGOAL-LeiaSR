@@ -133,7 +133,7 @@ bool StereoOutput::begin_frame(int window_w, int window_h, bool allow) {
   m_active = false;
   m_shift_enabled = true;
 
-  if (mode != Mode::LEIASR && m_sr_instance) {
+  if (mode != Mode::LEIASR && (m_sr_instance || m_sr_legacy)) {
     // this also turns the lens off, so normal 2D is sharp again.
     shutdown_leiasr();
   }
@@ -145,7 +145,7 @@ bool StereoOutput::begin_frame(int window_w, int window_h, bool allow) {
   } else if (allow && window_w > 0 && window_h > 0) {
     bool ready = true;
     if (mode == Mode::LEIASR) {
-      ready = !m_sr_failed && (m_sr_weaver || init_leiasr());
+      ready = !m_sr_failed && (leiasr_running() || init_leiasr());
     } else {
       m_sr_failed = false;
       m_status = "Side-by-side";
@@ -197,7 +197,7 @@ void StereoOutput::present() {
     return;
   }
   upload_params(FLAT_PARAMS);
-  if (m_sr_weaver) {
+  if (leiasr_running()) {
     weave();
   } else {
     blit_side_by_side();
@@ -267,6 +267,9 @@ bool StereoOutput::init_leiasr() {
   instance_info.applicationName = "OpenGOAL";
   SrInstance instance = nullptr;
   auto result = srCreateInstance(&instance_info, &instance);
+  if (result == SR_ERROR_RUNTIME_UNAVAILABLE) {
+    return init_legacy_leiasr((void*)window);
+  }
   if (SR_FAILED(result)) {
     return fail("is the LeiaSR runtime installed and running?", result);
   }
@@ -291,6 +294,23 @@ bool StereoOutput::init_leiasr() {
   return true;
 }
 
+// For a LeiaSR which is too old to have the runtime that the SDK looks for.
+bool StereoOutput::init_legacy_leiasr(void* window) {
+  const std::string loader_error = srGetLastLoaderError();
+  std::string error;
+  m_sr_legacy = LegacyLeiaSr::create(window, error);
+  if (!m_sr_legacy) {
+    m_status = "LeiaSR not available: is LeiaSR installed and running?";
+    m_report = fmt::format("{}\nNew runtime: {}\nOlder LeiaSR: {}", m_status, loader_error, error);
+    lg::error("[stereo] {}", m_report);
+    m_sr_failed = true;
+    return false;
+  }
+  m_status = "LeiaSR is starting";
+  m_next_lens_check = SDL_GetTicks() + 1000;
+  return true;
+}
+
 // A running weaver doesn't mean that the display is in 3D mode. Check it, ask again if needed, and
 // tell the user what is wrong.
 void StereoOutput::check_lens() {
@@ -299,84 +319,111 @@ void StereoOutput::check_lens() {
     return;
   }
   m_next_lens_check = now + 1000;
-  auto instance = (SrInstance)m_sr_instance;
-
-  // the display
-  if (!m_sr_display) {
-    SrDisplayCreateInfo info = {};
-    SrDisplay display = nullptr;
-    if (SR_SUCCEEDED(srCreateDisplay(instance, &info, &display))) {
-      m_sr_display = display;
-    }
-  }
-  SrBool32 valid = SR_FALSE;
-  SrRecti area = {};
-  if (m_sr_display) {
-    srDisplayIsValid((SrDisplay)m_sr_display, &valid);
-    srDisplayGetLocation((SrDisplay)m_sr_display, &area);
-  }
-  const bool found = valid && area.right > area.left && area.bottom > area.top;
   int x = 0, y = 0, w = 0, h = 0;
   SDL_GetWindowPosition(m_window, &x, &y);
   SDL_GetWindowSizeInPixels(m_window, &w, &h);
-  const bool on_display =
-      x < area.right && x + w > area.left && y < area.bottom && y + h > area.top;
 
-  // the lens
-  SrResult lens_result = SR_SUCCESS;
-  if (!m_sr_lens) {
-    SrLensCreateInfo info = {};
-    SrLens lens = nullptr;
-    lens_result = srCreateLens(instance, &info, &lens);
-    if (SR_SUCCEEDED(lens_result)) {
-      m_sr_lens = lens;
+  std::string runtime, last_result;
+  LegacyLeiaSr::State state;
+  auto is_on_display = [&] {
+    return x < state.right && x + w > state.left && y < state.bottom && y + h > state.top;
+  };
+  auto should_enable = [&] {
+    return state.has_lens && !state.lens_on && !state.lens_wanted && state.display_found &&
+           is_on_display();
+  };
+
+  if (m_sr_legacy) {
+    state = m_sr_legacy->state();
+    last_result = state.error.empty() ? "OK" : state.error;
+    if (should_enable()) {
+      last_result = m_sr_legacy->enable_lens(state.error) ? "OK" : state.error;
     }
-  }
-  SrBool32 wanted = SR_FALSE, on = SR_FALSE;
-  if (m_sr_lens) {
-    auto lens = (SrLens)m_sr_lens;
-    srLensIsEnabled(lens, &on);
-    srLensIsEnabledByPreference(lens, &wanted);
-    if (!on && !wanted && found && on_display) {
-      lens_result = srLensEnable(lens);
+    runtime = m_sr_legacy->version() + ", older LeiaSR";
+  } else {
+    auto instance = (SrInstance)m_sr_instance;
+
+    // the display
+    if (!m_sr_display) {
+      SrDisplayCreateInfo info = {};
+      SrDisplay display = nullptr;
+      if (SR_SUCCEEDED(srCreateDisplay(instance, &info, &display))) {
+        m_sr_display = display;
+      }
     }
+    if (m_sr_display) {
+      SrBool32 valid = SR_FALSE;
+      SrRecti area = {};
+      srDisplayIsValid((SrDisplay)m_sr_display, &valid);
+      srDisplayGetLocation((SrDisplay)m_sr_display, &area);
+      state.display_found = valid && area.right > area.left && area.bottom > area.top;
+      state.left = area.left;
+      state.top = area.top;
+      state.right = area.right;
+      state.bottom = area.bottom;
+    }
+
+    // the lens
+    SrResult lens_result = SR_SUCCESS;
+    if (!m_sr_lens) {
+      SrLensCreateInfo info = {};
+      SrLens lens = nullptr;
+      lens_result = srCreateLens(instance, &info, &lens);
+      if (SR_SUCCEEDED(lens_result)) {
+        m_sr_lens = lens;
+      }
+    }
+    if (m_sr_lens) {
+      auto lens = (SrLens)m_sr_lens;
+      SrBool32 wanted = SR_FALSE, on = SR_FALSE;
+      srLensIsEnabled(lens, &on);
+      srLensIsEnabledByPreference(lens, &wanted);
+      state.has_lens = true;
+      state.lens_on = on;
+      state.lens_wanted = wanted;
+      if (should_enable()) {
+        lens_result = srLensEnable(lens);
+      }
+    }
+    last_result = srResultToString(lens_result);
+
+    char version[64] = {};
+    srGetRuntimeVersion(instance, version, sizeof(version));
+    SrConnectionState connection = (SrConnectionState)0;
+    srInstanceGetConnectionState(instance, &connection);
+    runtime = fmt::format("{}, connection {}", version, (int)connection);
   }
 
   std::string status;
-  if (on) {
+  if (state.lens_on) {
     status = "LeiaSR is running, and the display is in 3D mode";
     m_next_lens_check = now + 10000;  // asking can take some time, so do it less often.
-  } else if (!m_sr_lens) {
+  } else if (!state.has_lens) {
     // If the service was too slow to answer, this instance never gets a lens: it needs a new one.
     constexpr int MAX_RESTARTS = 5;
     if (m_sr_restarts < MAX_RESTARTS) {
       m_sr_restarts++;
-      lg::warn("[stereo] no lens ({}), restarting LeiaSR", srResultToString(lens_result));
+      lg::warn("[stereo] no lens ({}), restarting LeiaSR", last_result);
       shutdown_leiasr();
       return;
     }
     status =
         "LeiaSR can't control the 3D lens. Is its service running, and the USB cable connected?";
-  } else if (!found) {
+  } else if (!state.display_found) {
     status = "LeiaSR can't find the 3D display. Is its USB cable connected?";
-  } else if (!on_display) {
+  } else if (!is_on_display()) {
     status = "The game is on another screen. Move it to the 3D display";
   } else {
     status = "Asked the display to switch to 3D, but it is still in 2D mode";
   }
 
-  char version[64] = {};
-  srGetRuntimeVersion(instance, version, sizeof(version));
-  SrConnectionState connection = (SrConnectionState)0;
-  srInstanceGetConnectionState(instance, &connection);
   auto report = fmt::format(
-      "{}\nRuntime: {}\nConnection: {}\nLens: created {}, wanted {}, on {}, last result {}, "
-      "restarts {}\nDisplay: valid {}, {},{} to {},{}\nWindow: {},{} size {}x{}, flags 0x{:x}\n"
+      "{}\nRuntime: {}\nLens: created {}, wanted {}, on {}, last result {}, restarts {}\n"
+      "Display: found {}, {},{} to {},{}\nWindow: {},{} size {}x{}, flags 0x{:x}\n"
       "Image: {}x{} for each eye\nGraphics: {}",
-      status, version, (int)connection, m_sr_lens != nullptr, wanted != 0, on != 0,
-      srResultToString(lens_result), m_sr_restarts, valid != 0, area.left, area.top, area.right,
-      area.bottom, x, y, w, h, (u64)SDL_GetWindowFlags(m_window), m_width, m_height,
-      (const char*)glGetString(GL_RENDERER));
+      status, runtime, state.has_lens, state.lens_wanted, state.lens_on, last_result, m_sr_restarts,
+      state.display_found, state.left, state.top, state.right, state.bottom, x, y, w, h,
+      (u64)SDL_GetWindowFlags(m_window), m_width, m_height, (const char*)glGetString(GL_RENDERER));
   if (status != m_status) {
     lg::info("[stereo] {}", report);
   }
@@ -385,6 +432,7 @@ void StereoOutput::check_lens() {
 }
 
 void StereoOutput::shutdown_leiasr() {
+  m_sr_legacy.reset();
   if (m_sr_lens) {
     srDestroyLens((SrLens)m_sr_lens);
     m_sr_lens = nullptr;
@@ -421,10 +469,18 @@ void StereoOutput::weave() {
   glDisable(GL_STENCIL_TEST);
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-  auto weaver = (SrWeaver)m_sr_weaver;
-  auto result = srWeaverSetInputTextureGL(weaver, m_tex, m_width * 2, m_height, GL_RGBA8);
-  if (SR_SUCCEEDED(result)) {
-    result = srWeaverWeave(weaver);
+  std::string error;
+  if (m_sr_legacy) {
+    m_sr_legacy->weave(m_tex, m_width * 2, m_height, GL_RGBA8, error);
+  } else {
+    auto weaver = (SrWeaver)m_sr_weaver;
+    auto result = srWeaverSetInputTextureGL(weaver, m_tex, m_width * 2, m_height, GL_RGBA8);
+    if (SR_SUCCEEDED(result)) {
+      result = srWeaverWeave(weaver);
+    }
+    if (SR_FAILED(result)) {
+      error = srResultToString(result);
+    }
   }
 
   auto restore = [](GLenum cap, GLboolean on) { on ? glEnable(cap) : glDisable(cap); };
@@ -443,8 +499,8 @@ void StereoOutput::weave() {
   glBindTexture(GL_TEXTURE_2D, 0);
   glBindSampler(0, 0);
 
-  if (SR_FAILED(result)) {
-    m_status = fmt::format("LeiaSR stopped: {}", srResultToString(result));
+  if (!error.empty()) {
+    m_status = fmt::format("LeiaSR stopped: {}", error);
     lg::error("[stereo] {}", m_status);
     m_report = m_status;
     shutdown_leiasr();

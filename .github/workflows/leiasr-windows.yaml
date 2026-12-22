@@ -2,13 +2,41 @@ name: LeiaSR Windows Build
 
 # Manual only: this fork doesn't build on each push.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      onlyLegacyCheck:
+        description: "Only check the code for older LeiaSR installs"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  # Calls stand-ins for the libraries of an older LeiaSR, built with Microsoft's compiler and the
+  # headers of the LeiaSR SDK, in the same way as the game does.
+  legacy:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      SDK_URL: https://github.com/LeiaInc/LeiaSR-Runtime/releases/download/v1.39.2/LeiaSR-SDK-1.39.2-win64.zip
+      SDK_SHA256: 6161cbff8ec6d41ee286ed2e1a5b7f800739aefcfcd24827ad43260b9e22c8e4
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Get the SDK
+        shell: bash
+        run: |
+          curl -sSfL -o sdk.zip "$SDK_URL"
+          echo "$SDK_SHA256 *sdk.zip" | sha256sum -c
+          mkdir sdk && unzip -q sdk.zip -d sdk
+          mv sdk/*/include sdk-include
+      - name: Build and run
+        shell: cmd
+        run: test\stereo\legacy_abi\run.bat "%CD%\sdk-include"
+
   build:
+    if: ${{ ! inputs.onlyLegacyCheck }}
     uses: ./.github/workflows/windows-build-clang.yaml
     with:
       cmakePreset: "Release-windows-clang-static"
@@ -18,7 +46,7 @@ jobs:
 
   # The changed shaders are in the data folder, so the programs alone are not enough.
   package:
-    needs: build
+    needs: [legacy, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -115,6 +115,56 @@ SrResult SR_CALL srLensIsEnabledByPreference(SrLens, SrBool32* e) {
 }
 }
 
+// the same, for older LeiaSR installs
+static struct {
+  bool installed = false, throws = false, vote = true, lens = true;
+  int64_t left = 0;
+  int alive = 0, created = 0, enables = 0, weaves = 0;
+  bool wanted = false;
+} old_sim;
+
+namespace stereo {
+std::unique_ptr<LegacyLeiaSr> LegacyLeiaSr::create(void*, std::string& error) {
+  if (!old_sim.installed) {
+    error = "test legacy error";
+    return nullptr;
+  }
+  old_sim.alive++;
+  old_sim.created++;
+  old_sim.wanted = old_sim.vote;
+  return std::unique_ptr<LegacyLeiaSr>(new LegacyLeiaSr);
+}
+LegacyLeiaSr::~LegacyLeiaSr() {
+  old_sim.alive--;
+}
+bool LegacyLeiaSr::weave(unsigned texture, int w, int h, unsigned, std::string& error) {
+  if (old_sim.throws || !texture || w != 1280 || h != 360) {
+    error = "test weave error";
+    return false;
+  }
+  old_sim.weaves++;
+  return true;
+}
+LegacyLeiaSr::State LegacyLeiaSr::state() {
+  State s;
+  s.has_lens = old_sim.lens;
+  s.lens_wanted = s.lens_on = old_sim.lens && old_sim.wanted;
+  s.display_found = true;
+  s.left = old_sim.left;
+  s.right = old_sim.left + 3840;
+  s.bottom = 2160;
+  return s;
+}
+bool LegacyLeiaSr::enable_lens(std::string&) {
+  old_sim.enables++;
+  old_sim.wanted = true;
+  return true;
+}
+std::string LegacyLeiaSr::version() {
+  return "1.34.test";
+}
+}  // namespace stereo
+
 static int fails = 0, checks = 0;
 #define CHECK(c)                                                                  \
   do {                                                                            \
@@ -151,8 +201,9 @@ int main() {
   auto start = [&](auto&& setup) {
     mode = stereo::Mode::OFF;
     frame();
-    CHECK(sim.alive == 0);  // everything was destroyed
+    CHECK(sim.alive == 0 && old_sim.alive == 0);  // everything was destroyed
     sim = {};
+    old_sim = {};
     setup();
     mode = stereo::Mode::LEIASR;
     frame();
@@ -212,10 +263,60 @@ int main() {
   start([] { sim.loader_ok = false; });
   CHECK(says("LeiaSR not available"));
   CHECK(g_output.report().find("test loader error") != std::string::npos);
+  CHECK(g_output.report().find("test legacy error") != std::string::npos);
+  printf("--- report\n%s\n---\n", g_output.report().c_str());
+  // an older LeiaSR
+  start([] {
+    sim.loader_ok = false;
+    old_sim.installed = true;
+  });
+  CHECK(says("in 3D mode") && old_sim.weaves == 1 && old_sim.enables == 0 && sim.weaves == 0);
+  CHECK(g_output.report().find("1.34.test, older LeiaSR") != std::string::npos);
+  printf("--- report\n%s\n---\n", g_output.report().c_str());
+  frame();
+  CHECK(old_sim.created == 1 && old_sim.weaves == 2);
+  // ...where nothing asked for 3D
+  start([] {
+    sim.loader_ok = false;
+    old_sim.installed = true;
+    old_sim.vote = false;
+  });
+  CHECK(old_sim.enables == 1);
+  frame();
+  CHECK(says("in 3D mode") && old_sim.enables == 1);
+  // ...on another screen
+  start([] {
+    sim.loader_ok = false;
+    old_sim.installed = true;
+    old_sim.vote = false;
+    old_sim.left = 10000;
+  });
+  CHECK(says("another screen") && old_sim.enables == 0);
+  // ...without a lens
+  start([] {
+    sim.loader_ok = false;
+    old_sim.installed = true;
+    old_sim.lens = false;
+  });
+  for (int i = 0; i < 20; i++)
+    frame();
+  CHECK(says("can't control the 3D lens") && old_sim.created == 6 && old_sim.alive == 1);
+  // ...which stops working
+  start([] {
+    sim.loader_ok = false;
+    old_sim.installed = true;
+  });
+  old_sim.throws = true;
+  frame();
+  frame();
+  CHECK(says("LeiaSR stopped: test weave error") && old_sim.alive == 0 && old_sim.created == 1);
+  // the new runtime is preferred
+  start([] { old_sim.installed = true; });
+  CHECK(says("in 3D mode") && old_sim.created == 0 && sim.weaves == 1);
   start([] {});
   CHECK(sim.weaves > 0);
   g_output.shutdown();
-  CHECK(sim.alive == 0);
+  CHECK(sim.alive == 0 && old_sim.alive == 0);
   CHECK(glGetError() == GL_NO_ERROR);
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;

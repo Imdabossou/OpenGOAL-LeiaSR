@@ -6,10 +6,12 @@
  * glasses-free LeiaSR display or as plain side-by-side.
  */
 
+#include <memory>
 #include <string>
 
 #include "common/math/Vector.h"
 
+#include "game/graphics/opengl_renderer/leiasr_legacy.h"
 #include "game/graphics/pipelines/opengl.h"
 #include "game/settings/settings.h"
 
@@ -83,6 +85,8 @@ class StereoOutput {
   void upload_params(const math::Vector4f& params);
   bool update_target(int w, int h);
   bool init_leiasr();
+  bool init_legacy_leiasr(void* window);
+  bool leiasr_running() const { return m_sr_weaver || m_sr_legacy; }
   void shutdown_leiasr();
   void weave();
   void check_lens();
@@ -104,6 +108,7 @@ class StereoOutput {
   void* m_sr_weaver = nullptr;
   void* m_sr_display = nullptr;
   void* m_sr_lens = nullptr;
+  std::unique_ptr<LegacyLeiaSr> m_sr_legacy;  // used instead of the ones above, for old installs
   bool m_sr_failed = false;
   int m_sr_restarts = 0;
   u64 m_next_lens_check = 0;  // in ms
