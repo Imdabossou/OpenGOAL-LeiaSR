@@ -29,11 +29,15 @@ jobs:
         run: |
           curl -sSfL -o sdk.zip "$SDK_URL"
           echo "$SDK_SHA256 *sdk.zip" | sha256sum -c
-          mkdir sdk && unzip -q sdk.zip -d sdk
+          7z x -bso0 -osdk sdk.zip
           mv sdk/*/include sdk-include
       - name: Build and run
         shell: cmd
         run: test\stereo\legacy_abi\run.bat "%CD%\sdk-include"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: legacy-check
+          path: test/stereo/legacy_abi/out/main.exe
 
   build:
     if: ${{ ! inputs.onlyLegacyCheck }}

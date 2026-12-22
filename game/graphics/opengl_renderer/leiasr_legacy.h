@@ -42,6 +42,7 @@ class LegacyLeiaSr {
   [[maybe_unused]] void* m_context = nullptr;
   [[maybe_unused]] void* m_weaver = nullptr;
   [[maybe_unused]] void* m_lens = nullptr;
+  std::string m_lens_error;
   [[maybe_unused]] unsigned m_texture = 0;
   [[maybe_unused]] int m_width = 0;
   [[maybe_unused]] int m_height = 0;

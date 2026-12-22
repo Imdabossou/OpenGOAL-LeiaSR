@@ -245,7 +245,7 @@ std::unique_ptr<LegacyLeiaSr> LegacyLeiaSr::create(void* window, std::string& er
     return nullptr;
   }
   // Without a lens, the display may still work. The caller finds this out with state().
-  guarded(reason, [&] { result->m_lens = f->create_lens(result->m_context); });
+  guarded(result->m_lens_error, [&] { result->m_lens = f->create_lens(result->m_context); });
 
   int code = 0;
   IGLWeaver1* weaver = nullptr;
@@ -304,6 +304,8 @@ LegacyLeiaSr::State LegacyLeiaSr::state() {
       result.lens_on = f.is_lens_enabled(m_lens);
       result.lens_wanted = f.is_lens_wanted(m_lens);
     });
+  } else {
+    result.error = m_lens_error;
   }
   if (f.get_display_manager) {
     guarded(result.error, [&] {
