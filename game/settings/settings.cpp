@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "common/log/log.h"
 #include "common/util/json_util.h"
@@ -47,6 +48,28 @@ void to_json(json& j, const DebugSettings& obj) {
   json_serialize(stereo_ghosting_strength);
   json_serialize(stereo_controller);
   json_serialize(stereo_setup_done);
+  json_serialize(stereo_pop_out_custom);
+  json_serialize(stereo_auto_speed);
+  json_serialize(stereo_limit_near);
+  json_serialize(stereo_near_limit);
+  json_serialize(stereo_cutscene_depth);
+  json_serialize(stereo_head_vertical);
+  json_serialize(stereo_head_recenter);
+  json_serialize(stereo_head_smoothing);
+  json_serialize(stereo_eye_delay);
+  json_serialize(stereo_resolution);
+  json_serialize(stereo_keyboard);
+  json_serialize(stereo_auto_cuts);
+  json_serialize(stereo_head_center_time);
+  json_serialize(stereo_head_range);
+  json_serialize(stereo_key_toggle);
+  json_serialize(stereo_key_less);
+  json_serialize(stereo_key_more);
+  json_serialize(stereo_key_screenshot);
+  json_serialize(stereo_step);
+  json_serialize(stereo_messages);
+  j["stereo_hold_button"] = static_cast<int>(obj.stereo_hold_button);
+  json_serialize(stereo_slots);
   j["stereo_pop_out"] = static_cast<int>(obj.stereo_pop_out);
   j["stereo_ghosting"] = static_cast<int>(obj.stereo_ghosting);
   j["toggle_fullscreen_key"] = obj.toggle_fullscreen_key;
@@ -84,6 +107,34 @@ void from_json(const json& j, DebugSettings& obj) {
   json_deserialize_if_exists(stereo_ghosting_strength);
   json_deserialize_if_exists(stereo_controller);
   json_deserialize_if_exists(stereo_setup_done);
+  json_deserialize_if_exists(stereo_pop_out_custom);
+  json_deserialize_if_exists(stereo_auto_speed);
+  json_deserialize_if_exists(stereo_limit_near);
+  json_deserialize_if_exists(stereo_near_limit);
+  json_deserialize_if_exists(stereo_cutscene_depth);
+  json_deserialize_if_exists(stereo_head_vertical);
+  json_deserialize_if_exists(stereo_head_recenter);
+  json_deserialize_if_exists(stereo_head_smoothing);
+  json_deserialize_if_exists(stereo_eye_delay);
+  json_deserialize_if_exists(stereo_resolution);
+  json_deserialize_if_exists(stereo_keyboard);
+  json_deserialize_if_exists(stereo_auto_cuts);
+  json_deserialize_if_exists(stereo_head_center_time);
+  json_deserialize_if_exists(stereo_head_range);
+  json_deserialize_if_exists(stereo_key_toggle);
+  json_deserialize_if_exists(stereo_key_less);
+  json_deserialize_if_exists(stereo_key_more);
+  json_deserialize_if_exists(stereo_key_screenshot);
+  json_deserialize_if_exists(stereo_step);
+  json_deserialize_if_exists(stereo_messages);
+  json_deserialize_enum(j, "stereo_hold_button", obj.stereo_hold_button);
+  if (j.contains("stereo_slots") && j.at("stereo_slots").is_array()) {
+    // the number of them may change
+    const auto& slots = j.at("stereo_slots");
+    for (size_t i = 0; i < std::min(slots.size(), obj.stereo_slots.size()); i++) {
+      obj.stereo_slots[i] = slots[i].is_string() ? slots[i].get<std::string>() : "";
+    }
+  }
   using S = DebugSettings;
   auto limit = [](float& value, float low, float high) { value = std::clamp(value, low, high); };
   limit(obj.stereo_separation, 0.f, S::MAX_STEREO_SEPARATION);
@@ -99,11 +150,123 @@ void from_json(const json& j, DebugSettings& obj) {
   limit(obj.stereo_scale, S::MIN_STEREO_SCALE, S::MAX_STEREO_SCALE);
   limit(obj.stereo_limit, S::MIN_STEREO_LIMIT, S::MAX_STEREO_SEPARATION);
   limit(obj.stereo_hud_depth, -S::MAX_STEREO_HUD_DEPTH, S::MAX_STEREO_HUD_DEPTH);
-  limit(obj.stereo_head_strength, 0.f, 1.f);
-  limit(obj.stereo_ghosting_strength, 0.f, 2.f);
+  limit(obj.stereo_head_strength, 0.f, S::MAX_STEREO_HEAD_STRENGTH);
+  limit(obj.stereo_ghosting_strength, 0.f, S::MAX_STEREO_GHOSTING_STRENGTH);
+  limit(obj.stereo_pop_out_custom, S::MIN_STEREO_POP_OUT, S::MAX_STEREO_POP_OUT);
+  limit(obj.stereo_auto_speed, S::MIN_STEREO_AUTO_SPEED, S::MAX_STEREO_AUTO_SPEED);
+  limit(obj.stereo_near_limit, 0.f, S::MAX_STEREO_NEAR_LIMIT);
+  limit(obj.stereo_cutscene_depth, 0.f, S::MAX_STEREO_CUTSCENE_DEPTH);
+  limit(obj.stereo_head_range, S::MIN_STEREO_HEAD_RANGE, S::MAX_STEREO_HEAD_RANGE);
+  limit(obj.stereo_head_center_time, S::MIN_STEREO_CENTER_TIME, S::MAX_STEREO_CENTER_TIME);
+  obj.stereo_step = std::clamp<int>(obj.stereo_step, S::MIN_STEREO_STEP, S::MAX_STEREO_STEP);
+  for (int* key : {&obj.stereo_key_toggle, &obj.stereo_key_less, &obj.stereo_key_more,
+                   &obj.stereo_key_screenshot}) {
+    *key = std::clamp(*key, 0, 12);
+  }
+  limit(obj.stereo_head_smoothing, 0.f, S::MAX_STEREO_HEAD_SMOOTHING);
+  obj.stereo_eye_delay =
+      std::clamp<int>(obj.stereo_eye_delay, S::STEREO_EYE_DELAY_AUTO, S::MAX_STEREO_EYE_DELAY);
+  obj.stereo_resolution =
+      std::clamp<int>(obj.stereo_resolution, S::MIN_STEREO_RESOLUTION, S::MAX_STEREO_RESOLUTION);
   if (j.contains("toggle_fullscreen_key")) {
     j.at("toggle_fullscreen_key").get_to(obj.toggle_fullscreen_key);
   }
+}
+
+namespace {
+const std::string STEREO_TEXT_START = "OpenGOAL 3D ";
+const std::string STEREO_PREFIX = "stereo_";
+
+// all 3D settings, except for what belongs to this install
+json stereo_json(const DebugSettings& settings) {
+  const json all = settings;
+  json result = json::object();
+  for (const auto& [name, value] : all.items()) {
+    if (name.starts_with(STEREO_PREFIX)) {
+      result[name] = value;
+    }
+  }
+  for (const char* name :
+       {"stereo_mode", "stereo_last_mode", "stereo_slots", "stereo_setup_done"}) {
+    result.erase(name);
+  }
+  return result;
+}
+
+// what makes sense for somebody else
+json shared_stereo_json(const DebugSettings& settings) {
+  json result = stereo_json(settings);
+  for (const char* name :
+       {"stereo_swap_eyes", "stereo_resolution", "stereo_controller", "stereo_hold_button",
+        "stereo_keyboard", "stereo_key_toggle", "stereo_key_less", "stereo_key_more",
+        "stereo_key_screenshot", "stereo_step", "stereo_messages"}) {
+    result.erase(name);
+  }
+  return result;
+}
+}  // namespace
+
+std::string stereo_to_text(const DebugSettings& settings) {
+  const json defaults = shared_stereo_json(DebugSettings());
+  const json current = shared_stereo_json(settings);
+  json changed = json::object();
+  for (const auto& [name, value] : current.items()) {
+    const auto short_name = name.substr(STEREO_PREFIX.size());
+    if (value.is_number_float()) {
+      // no 0.019999999552965164
+      auto round = [](double x) { return std::round(x * 10000) / 10000; };
+      const double rounded = round(value.get<double>());
+      if (rounded != round(defaults.at(name).get<double>())) {
+        changed[short_name] = rounded;
+      }
+    } else if (value != defaults.at(name)) {
+      changed[short_name] = value;
+    }
+  }
+  return STEREO_TEXT_START + changed.dump();
+}
+
+bool stereo_from_text(const std::string& text, DebugSettings& settings) {
+  // it may have been copied together with something else
+  const auto start = text.find(STEREO_TEXT_START + "{");
+  if (start == std::string::npos) {
+    return false;
+  }
+  const auto open = start + STEREO_TEXT_START.size(), close = text.find('}', open);
+  if (close == std::string::npos) {
+    return false;
+  }
+  const json given = json::parse(text.substr(open, close - open + 1), nullptr, false);
+  if (!given.is_object()) {
+    return false;
+  }
+  json result = shared_stereo_json(DebugSettings());
+  int known = 0;
+  for (const auto& [short_name, value] : given.items()) {
+    const auto name = STEREO_PREFIX + short_name;
+    // Skip what isn't known, it may be from another version. from_json checks the limits, but not
+    // if a number can be converted.
+    if (!result.contains(name)) {
+      continue;
+    }
+    const auto& old = result.at(name);
+    const bool right_type = old.is_boolean()          ? value.is_boolean()
+                            : old.is_number_integer() ? value.is_number_integer()
+                                                      : value.is_number();
+    if (right_type && (value.is_boolean() || std::abs(value.get<double>()) < 1000)) {
+      result[name] = value;
+      known++;
+    }
+  }
+  if (!given.empty() && known == 0) {
+    return false;
+  }
+  from_json(result, settings);
+  return true;
+}
+
+void copy_stereo(const DebugSettings& from, DebugSettings& to) {
+  from_json(stereo_json(from), to);
 }
 
 void DebugSettings::load_settings() {

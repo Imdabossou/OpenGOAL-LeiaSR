@@ -10,6 +10,7 @@
 
 #include "game/external/discord.h"
 #include "game/external/discord_jak2.h"
+#include "game/graphics/gfx.h"
 #include "game/kernel/common/Symbol4.h"
 #include "game/kernel/common/kmachine.h"
 #include "game/kernel/common/kscheme.h"
@@ -21,6 +22,9 @@ using namespace jak2;
 AutoSplitterBlock g_auto_splitter_block_jak2;
 
 void update_discord_rpc(u32 discord_info) {
+  // for stereoscopic 3D, also without Discord
+  Gfx::g_in_cutscene = discord_info && Ptr<DiscordInfo>(discord_info)->cutscene != offset_of_s7();
+
   if (gDiscordRpcEnabled) {
     DiscordRichPresence rpc;
     char state[128];

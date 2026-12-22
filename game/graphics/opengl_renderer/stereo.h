@@ -43,6 +43,9 @@ struct ShaderParams {
   math::Vector4f horizontal = {0.f, 0.f, 1.f, 0.f};
   // x and y: the same, for clip y. z: 1 if everything is 2D
   math::Vector4f vertical = {0.f, 0.f, 1.f, 0.f};
+  // The most that near things may be moved, as a positive multiple of clip w, for x and y. z and w
+  // are the direction in which far things move, or 0 for no limit.
+  math::Vector4f limits = {0.f, 0.f, 0.f, 0.f};
 };
 
 /*!
@@ -121,9 +124,13 @@ class StereoOutput {
   void request_screenshot();
   bool take_screenshot_request();
   void set_message(const std::string& text, int ms = 2000);
-  // Hold R3 and press the d-pad. Returns true if the game shouldn't get this event. It must see all
-  // events, also those where shortcuts are not allowed.
+  // An F key was pressed, starting with 1
+  void handle_function_key(int number, bool is_repeat);
+  // Hold R3, or what was chosen, and press the d-pad. Returns true if the game shouldn't get this
+  // event. It must see all events, also those where shortcuts are not allowed.
   bool handle_controller_event(const SDL_Event& event, bool allow);
+  // The current position of the head becomes the middle
+  void center_head() { m_head_started = false; }
   // what a key did, shown for a short time. Empty if there is nothing to show.
   std::string message() const;
   // the convergence that is being used, in meters
@@ -134,6 +141,11 @@ class StereoOutput {
   bool has_head_tracking() const { return m_active && leiasr_running(); }
   bool sees_eyes() const { return m_head_found; }
   bool has_ghosting_control() const { return m_sr_weaver && m_ghosting_error.empty(); }
+  bool has_delay_control() const { return m_sr_weaver && m_delay_error.empty(); }
+  // how long it takes to draw a frame
+  std::string speed() const;
+  // the resolution to draw a frame with, after begin_frame
+  int scaled_resolution(int size) const;
   bool has_ghosting_strength() const { return has_ghosting_control() && m_ghosting_has_strength; }
 
   // shown instead of, or on top of the game, by the setup
@@ -149,7 +161,7 @@ class StereoOutput {
   void shutdown_leiasr();
   void weave();
   void check_lens();
-  void blit_side_by_side();
+  void blit_pair();
   void update_convergence();
   void read_depth();
   void clear_depth_fence();
@@ -157,6 +169,9 @@ class StereoOutput {
   bool get_eyes(math::Vector3f& left, math::Vector3f& right);
   float steady_separation() const;
   void apply_ghosting();
+  void apply_delay();
+  void start_timer();
+  void stop_timer();
   void draw_test_picture();
   void draw_anaglyph();
 
@@ -222,12 +237,29 @@ class StereoOutput {
   float m_ghosting_moving = 0.f;
   std::string m_ghosting_error;
 
+  // how far ahead LeiaSR predicts, if we changed it
+  int m_delay_applied = game_settings::DebugSettings::STEREO_EYE_DELAY_AUTO;
+  std::string m_delay_error;
+
+  float m_cutscene_depth = 1.f;  // changes smoothly
+  u64 m_cutscene_time = 0;
+
+  // drawing time, in ms
+  GLuint m_time_queries[2] = {};
+  bool m_time_pending = false;  // waiting for the graphics card
+  bool m_time_measuring = false;
+  u64 m_time_start = 0;  // in ns
+  float m_time_cpu = 0.f;
+  float m_time_gpu = 0.f;
+  float m_time_frame = 0.f;
+
   TestPicture m_test_picture = TestPicture::NONE;
   bool m_want_screenshot = false;
   bool m_shown_hint = false;
   bool m_shortcut_held = false;
   SDL_JoystickID m_shortcut_controller = 0;
-  u32 m_shortcut_buttons = 0;  // pressed for a shortcut, so the game must not see their release
+  u8 m_shortcut_hold_button = 0;  // the one that is held
+  u32 m_shortcut_buttons = 0;     // pressed for a shortcut, so the game must not see their release
   GLuint m_anaglyph_program = 0;
   GLuint m_anaglyph_vao = 0;
 

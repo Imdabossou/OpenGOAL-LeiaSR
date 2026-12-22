@@ -410,6 +410,9 @@ void PutDisplayEnv(u32 ptr) {
 }
 
 void update_discord_rpc(u32 discord_info) {
+  // for stereoscopic 3D, also without Discord
+  Gfx::g_in_cutscene = discord_info && Ptr<DiscordInfo>(discord_info)->cutscene != offset_of_s7();
+
   if (gDiscordRpcEnabled) {
     DiscordRichPresence rpc;
     char state[128];

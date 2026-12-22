@@ -120,6 +120,31 @@ int main(int, char** argv) {
     frame(true);
   CHECK(!window());  // doesn't open again
   save("menu-steady");
+  // each tab, by clicking on it. The buttons at the top must stay in the same place.
+  {
+    auto* menu = ImGui::FindWindowByName("menu");
+    const auto size = menu->Size;
+    auto* bar = ImGui::GetCurrentContext()->TabBars.TryGetMapData(0);
+    CHECK(bar && bar->Tabs.Size == 6);
+    for (int i = 0; bar && i < bar->Tabs.Size; i++) {
+      const auto& tab = bar->Tabs[i];
+      const ImVec2 at(bar->BarRect.Min.x + tab.Offset + tab.Width / 2, bar->BarRect.GetCenter().y);
+      for (int step = 0; step < 4; step++) {
+        io.AddMousePosEvent(at.x, at.y);
+        if (step == 1 || step == 2)
+          io.AddMouseButtonEvent(0, step == 1);
+        frame(true);
+      }
+      CHECK(bar->SelectedTabId == bar->Tabs[i].ID);
+      CHECK(menu->Size.x == size.x && menu->Size.y == size.y);
+      auto* child = menu->DC.ChildWindows.Size ? menu->DC.ChildWindows[0] : nullptr;
+      CHECK(child && child->ScrollMax.y == 0 && child->ScrollMax.x == 0);  // everything fits
+      if (child)
+        printf("tab %d uses %.0f x %.0f of %.0f x %.0f\n", i, child->ContentSize.x,
+               child->ContentSize.y, child->Size.x, child->Size.y);
+      save("menu-tab-" + std::to_string(i + 1));
+    }
+  }
   set.stereo_steady_scale = false;
   set.stereo_auto_convergence = true;
   set.stereo_head_tracking = true;
@@ -127,6 +152,87 @@ int main(int, char** argv) {
   for (int i = 0; i < 3; i++)
     frame(true);
   save("menu-other");
+  // the way the game shows it: a menu in a menu. It has to stay open while it's used.
+  {
+    bool shown = false;
+    ImVec2 tabs[6], reset, undo;
+    auto real_frame = [&](ImVec2 mouse, int button = -1) {
+      io.AddMousePosEvent(mouse.x, mouse.y);
+      if (button >= 0)
+        io.AddMouseButtonEvent(0, button);
+      out.begin_frame(W, H, true);
+      out.present();
+      ImGui_ImplOpenGL3_NewFrame();
+      io.DeltaTime = 1 / 60.f;
+      ImGui::NewFrame();
+      shown = false;
+      if (ImGui::BeginMainMenuBar()) {
+        if (ImGui::BeginMenu("Settings")) {
+          if (ImGui::BeginMenu("Stereoscopic 3D")) {
+            shown = true;
+            stereo::draw_menu();
+            auto* bar = ImGui::GetCurrentContext()->TabBars.TryGetMapData(1);
+            for (int i = 0; bar && i < std::min(bar->Tabs.Size, 6); i++) {
+              tabs[i] = ImVec2(bar->BarRect.Min.x + bar->Tabs[i].Offset + bar->Tabs[i].Width / 2,
+                               bar->BarRect.GetCenter().y);
+            }
+            // from the row of buttons above the tabs
+            const float y = tabs[0].y - ImGui::GetFrameHeightWithSpacing();
+            const float left = ImGui::GetWindowPos().x, em = ImGui::GetFontSize();
+            reset = ImVec2(left + 20 * em, y);
+            undo = ImVec2(left + 28.5f * em, y);
+            ImGui::EndMenu();
+          }
+          ImGui::EndMenu();
+        }
+        ImGui::EndMainMenuBar();
+      }
+      ImGui::Render();
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glClear(GL_COLOR_BUFFER_BIT);
+      ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    };
+    auto real_click = [&](ImVec2 at) {
+      for (int button : {-1, 1, 0, -1})
+        real_frame(at, button);
+    };
+    io.AddMousePosEvent(-1, -1);
+    real_click(ImVec2(30, 8));
+    for (int i = 0; i < 40 && !shown; i++)
+      real_frame(ImVec2(40, 30));
+    CHECK(shown);
+    const ImVec2 first = tabs[0];
+    for (int i : {1, 2, 3, 4, 5, 0}) {
+      real_click(tabs[i]);
+      CHECK(shown && tabs[0].x == first.x && tabs[0].y == first.y);
+    }
+    // a slider in the tab: World Scale or Depth is right below the first line
+    const float before = set.stereo_separation;
+    const float below = tabs[0].y + 2.1f * ImGui::GetFrameHeightWithSpacing();
+    real_click(ImVec2(first.x + 60, below));
+    CHECK(shown && set.stereo_separation != before);
+    save("menu-real");
+    // reset, and undo it
+    const float changed = set.stereo_separation;
+    set.stereo_slots[2] = "kept";
+    real_click(reset);
+    CHECK(shown && set.stereo_separation == set.DEFAULT_STEREO_SEPARATION);
+    CHECK(set.stereo_slots[2] == "kept" && set.stereo_mode != stereo::Mode::OFF);
+    real_click(undo);
+    CHECK(shown && set.stereo_separation == changed);
+    // save a setup, change something, and undo saving: the change must stay
+    real_click(tabs[5]);
+    const float em = ImGui::GetFontSize();
+    const ImVec2 save_button(tabs[0].x + 4.5f * em,
+                             tabs[0].y + 4 * ImGui::GetFrameHeightWithSpacing());
+    real_click(save_button);
+    CHECK(set.stereo_slots[0].starts_with("OpenGOAL 3D {"));
+    set.stereo_separation = .055f;
+    real_click(undo);
+    CHECK(set.stereo_slots[0].empty() && set.stereo_slots[2] == "kept");
+    CHECK(set.stereo_separation == .055f);
+    save("menu-setups");
+  }
   CHECK(glGetError() == GL_NO_ERROR);
   printf("%d checks, %d failed\n", checks, fails);
   fflush(stdout);

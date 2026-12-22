@@ -119,6 +119,8 @@ namespace Gfx {
 
 extern GfxGlobalSettings g_global_settings;
 extern game_settings::DebugSettings g_debug_settings;
+// set by the game, once per frame
+extern std::atomic<bool> g_in_cutscene;
 
 const GfxRendererModule* GetCurrentRenderer();
 

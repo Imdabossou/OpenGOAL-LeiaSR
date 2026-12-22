@@ -13,17 +13,21 @@ OpenGOAL team doesn't support it, so please report problems
   guessed from a flat picture.
 - **LeiaSR output:** switches the display to 3D and follows your eyes, using the LeiaSR software that is
   installed on the PC.
-- **Other outputs:** side-by-side for other 3D displays, and red/cyan for any screen with cheap paper
-  glasses.
+- **Other outputs:** side-by-side and top-and-bottom for other 3D displays, and red/cyan for any screen with
+  cheap paper glasses.
 - **A world that keeps its size:** the depth adjusts itself so that the scale stays steady, and you choose
   how big the world looks.
 - **Automatic screen distance:** follows the scene and camera cuts, with a choice of how much comes out of
   the screen.
 - **Head tracking (experimental):** move your head to look around things a bit, like through a window.
-- **HUD depth, ghosting reduction and full-size 3D screenshots.**
+- **Comfort settings:** limit how far close things come out of the screen, and choose the depth of cutscenes
+  and the HUD.
+- **Almost everything can be adjusted**, and you can save your own setups or share them as a short text.
+- **3D resolution** and a speed display, to make it faster or sharper.
+- **Ghosting reduction and full-size 3D screenshots.**
 - **Quick setup:** checks that 3D works and helps you to adjust it. Press `Left Alt`, then open
   `Settings` > `Stereoscopic 3D`.
-- **Shortcuts** on the keyboard and controller to change 3D while you play.
+- **Shortcuts** on the keyboard and controller to change 3D while you play. You choose the buttons.
 - **Copy Report** button, which explains why 3D isn't working.
 
 With 3D off, it plays like the normal OpenGOAL. The game's own code isn't changed.

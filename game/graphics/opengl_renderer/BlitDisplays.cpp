@@ -126,6 +126,16 @@ void BlitDisplays::do_copy_back(SharedRenderState* render_state, ScopedProfilerN
         render_state->render_fb_h == copier.height()) {
       copier.copy_back_now(render_state->render_fb_w, render_state->render_fb_h,
                            render_state->render_fb);
+    } else if (copier.width() > 0) {
+      // The resolution was changed during the pause. Draw it, because copying can't change the size
+      // with MSAA.
+      glBindFramebuffer(GL_FRAMEBUFFER, render_state->render_fb);
+      glDisable(GL_DEPTH_TEST);
+      glDisable(GL_BLEND);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_2D, copier.texture());
+      m_fullscreen_tex_draw.draw({1.f, 1.f, 1.f, 1.f}, math::Vector2f{0, 0}, math::Vector2f{1, 1},
+                                 render_state, prof);
     }
     m_copy_back_pending = false;
   } else if (m_zoom_blur_pending) {

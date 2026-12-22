@@ -385,6 +385,20 @@ int main(int, char** argv) {
       frames(1, {{0, depth_at(20)}, {535, depth_at(3)}}, 200);
       CHECK(close_to(want), "pop-out %d: %f", (int)pop, out.convergence());
     }
+    set.stereo_pop_out = game_settings::StereoPopOut::CUSTOM;
+    set.stereo_pop_out_custom = .5f;
+    frames(1, {{0, depth_at(20)}, {535, depth_at(3)}}, 200);
+    CHECK(close_to(10), "custom: %f", out.convergence());
+    // slower, and no jump for camera cuts
+    set.stereo_pop_out_custom = 1;
+    frames(1, {{0, depth_at(10)}}, 200);
+    set.stereo_auto_speed = .1f;
+    set.stereo_auto_cuts = false;
+    c.trans.x() += 50 * 4096;
+    frames(1, {{0, depth_at(2)}}, 4);
+    CHECK(out.convergence() > 8, "slow: %f", out.convergence());
+    set.stereo_auto_speed = 1;
+    set.stereo_auto_cuts = true;
     // the nearest thing is never in front of the screen with None
     set.stereo_pop_out = game_settings::StereoPopOut::NONE;
     frames(1, {{0, depth_at(6)}}, 200);
@@ -440,6 +454,47 @@ int main(int, char** argv) {
     CHECK(pad(LEFT, true) && set.stereo_mode == stereo::Mode::OFF && pad(LEFT, false), "toggle");
     CHECK(!pad(SDL_GAMEPAD_BUTTON_SOUTH, true), "other button");
     out.toggle();
+    // another button to hold
+    pad(R3, false);
+    set.stereo_hold_button = game_settings::StereoHoldButton::SELECT;
+    pad(R3, true);
+    CHECK(!pad(UP, true) && !pad(UP, false), "R3 isn't used now");
+    pad(R3, false);
+    pad(SDL_GAMEPAD_BUTTON_BACK, true);
+    CHECK(pad(UP, true) && pad(UP, false), "select");
+    pad(SDL_GAMEPAD_BUTTON_BACK, false);
+    set.stereo_hold_button = game_settings::StereoHoldButton::R3;
+    pad(R3, true);
+    // chosen while the old one is held
+    set.stereo_hold_button = game_settings::StereoHoldButton::L3;
+    pad(R3, false);
+    CHECK(!pad(UP, true) && !pad(UP, false), "the old button is stuck");
+    set.stereo_hold_button = game_settings::StereoHoldButton::R3;
+    pad(R3, true);
+    // function keys
+    set.stereo_scale = 1;
+    set.stereo_step = 25;
+    out.handle_function_key(8, true);
+    CHECK(std::fabs(set.stereo_scale - .8f) < 1e-5, "step %f", set.stereo_scale);
+    set.stereo_key_more = 11;
+    out.handle_function_key(8, false);
+    CHECK(std::fabs(set.stereo_scale - .8f) < 1e-5, "old key");
+    out.handle_function_key(11, false);
+    CHECK(std::fabs(set.stereo_scale - .64f) < 1e-5, "new key");
+    set.stereo_keyboard = false;
+    out.handle_function_key(11, false);
+    out.handle_function_key(6, false);
+    CHECK(std::fabs(set.stereo_scale - .64f) < 1e-5 && set.stereo_mode != stereo::Mode::OFF,
+          "keys are off");
+    set.stereo_keyboard = true;
+    out.handle_function_key(6, true);
+    CHECK(set.stereo_mode != stereo::Mode::OFF, "3D flickers while the key is held");
+    set.stereo_messages = false;
+    out.set_message("test");
+    CHECK(out.message().empty(), "messages are off");
+    set.stereo_messages = true;
+    set.stereo_key_more = 8;
+    set.stereo_step = 10;
     // while a button is being assigned: not used, but R3 is still followed
     allow_shortcuts = false;
     CHECK(!pad(UP, true) && !pad(UP, false) && !pad(R3, false), "assigning");
@@ -464,9 +519,93 @@ int main(int, char** argv) {
     set.stereo_pop_out = game_settings::StereoPopOut::LITTLE;
     set.stereo_ghosting = game_settings::StereoGhosting::FOLLOW_EYES;
     set.stereo_last_mode = stereo::Mode::ANAGLYPH;
+    set.stereo_limit_near = set.stereo_messages = true;
+    set.stereo_near_limit = .071f;
+    set.stereo_cutscene_depth = .4f;
+    set.stereo_auto_cuts = set.stereo_head_vertical = set.stereo_keyboard = false;
+    set.stereo_head_recenter = false;
+    set.stereo_head_center_time = 44;
+    set.stereo_head_range = .09f;
+    set.stereo_head_smoothing = 2.5f;
+    set.stereo_pop_out_custom = 3.1f;
+    set.stereo_auto_speed = 2.2f;
+    set.stereo_eye_delay = 3;
+    set.stereo_resolution = 65;
+    set.stereo_step = 7;
+    set.stereo_key_toggle = 0;
+    set.stereo_key_less = 1;
+    set.stereo_key_more = 12;
+    set.stereo_key_screenshot = 3;
+    set.stereo_hold_button = game_settings::StereoHoldButton::SELECT;
+    set.stereo_slots = {"a", "", "c", "", ""};
     const nlohmann::json j = set;
+    // each 3D setting is different from the default, so none is forgotten here
+    for (const nlohmann::json defaults = game_settings::DebugSettings();
+         const auto& [name, value] : j.items()) {
+      if (name.starts_with("stereo_") && name != "stereo_mode" && name != "stereo_separation" &&
+          name != "stereo_convergence" && name != "stereo_setup_done" &&
+          name != "stereo_messages") {
+        CHECK(value != defaults.at(name), "%s is the default", name.c_str());
+      }
+    }
+
     const nlohmann::json again = j.get<game_settings::DebugSettings>();
     CHECK(j == again, "saved settings");
+    // share them
+    {
+      using game_settings::stereo_from_text;
+      using game_settings::stereo_to_text;
+      set.stereo_separation = .031f;
+      const game_settings::DebugSettings sender = set;
+      const auto text = stereo_to_text(sender);
+      printf("shared: %s\n", text.c_str());
+      game_settings::DebugSettings other;
+      other.stereo_mode = stereo::Mode::ANAGLYPH;
+      other.stereo_swap_eyes = false;
+      other.stereo_resolution = 150;
+      other.stereo_slots[1] = "mine";
+      other.stereo_head_range = .02f;
+      other.imgui_font_scale = 2;
+      CHECK(stereo_from_text("he says:\n" + text + "\n thanks {}", other), "paste");
+      CHECK(stereo_to_text(other) == text, "after paste: %s", stereo_to_text(other).c_str());
+      CHECK(other.stereo_mode == stereo::Mode::ANAGLYPH && !other.stereo_swap_eyes &&
+                other.stereo_resolution == 150 && other.stereo_slots[1] == "mine" &&
+                other.stereo_keyboard && other.imgui_font_scale == 2,
+            "paste changed this PC's own settings");
+      // the defaults are a very short text, and also undo other settings
+      const auto plain = stereo_to_text(game_settings::DebugSettings());
+      CHECK(plain == "OpenGOAL 3D {}", "defaults: %s", plain.c_str());
+      CHECK(stereo_from_text(plain, other) && stereo_to_text(other) == plain, "paste defaults");
+      // nonsense changes nothing
+      const nlohmann::json untouched = other;
+      for (const char* bad :
+           {"", "hello", "{}", "OpenGOAL 3D", "OpenGOAL 3D {", "OpenGOAL 3D {\"scale\":", "}",
+            "OpenGOAL 3D {scale}", "OpenGOAL 3D {\"nothing\":1}", "OpenGOAL 3D [1]",
+            "OpenGOAL 3D {\"scale\":\"big\"}", "OpenGOAL 3D {\"scale\":1e99}",
+            "OpenGOAL 3D {\"pop_out\":1.5}", "OpenGOAL 3D {\"eye_delay\":99999999999}",
+            "OpenGOAL 3D {\"scale\":null}", "OpenGOAL 3D {\"mode\":1}",
+            "OpenGOAL 3D {\"slots\":[1]}", "OpenGOAL 3D {\"limit_near\":1}"}) {
+        CHECK(!stereo_from_text(bad, other) && nlohmann::json(other) == untouched, "accepted %s",
+              bad);
+      }
+      // out of range, and something from a newer version
+      CHECK(stereo_from_text("OpenGOAL 3D {\"scale\":-5,\"limit\":900,\"new\":[],\"pop_out\":77}",
+                             other) &&
+                other.stereo_scale == set.MIN_STEREO_SCALE &&
+                other.stereo_limit == set.MAX_STEREO_SEPARATION &&
+                other.stereo_pop_out == game_settings::StereoPopOut::NONE,
+            "limits of a paste");
+      // reset and undo
+      game_settings::copy_stereo(sender, other);
+      CHECK(other.stereo_resolution == 65 && other.stereo_swap_eyes &&
+                other.stereo_mode == stereo::Mode::ANAGLYPH && other.stereo_slots[1] == "mine",
+            "copy");
+      // a settings file with a broken list of setups still loads
+      nlohmann::json file = sender;
+      file["stereo_slots"] = {"x", 5};
+      set = file.get<game_settings::DebugSettings>();
+      CHECK(set.stereo_slots[0] == "x" && set.stereo_slots[1].empty(), "slots");
+    }
     // the friend's version, 0.2.0: must start with the same picture
     nlohmann::json old = {{"stereo_mode", 1},
                           {"stereo_last_mode", 1},
@@ -487,7 +626,8 @@ int main(int, char** argv) {
     old["stereo_ghosting"] = -1;
     old["stereo_limit"] = 5;
     set = old.get<game_settings::DebugSettings>();
-    CHECK(set.stereo_scale == set.MIN_STEREO_SCALE && set.stereo_limit == .08f &&
+    CHECK(set.stereo_scale == set.MIN_STEREO_SCALE &&
+              set.stereo_limit == set.MAX_STEREO_SEPARATION &&
               set.stereo_pop_out == game_settings::StereoPopOut::NONE &&
               set.stereo_ghosting == game_settings::StereoGhosting::AUTO,
           "bad values");
@@ -616,6 +756,106 @@ int main(int, char** argv) {
     set.stereo_separation = .02f;
     set.stereo_head_tracking = false;
   }
+  // 5h. a limit for close things, and cutscenes
+  {
+    set.stereo_steady_scale = false;
+    set.stereo_separation = .03f;
+    set.stereo_convergence = 5;
+    set.stereo_limit_near = true;
+    float worst = 0;
+    auto x_at = [&](GLuint program, float m, bool pre_transformed) {
+      cam_uniforms(c, world);
+      float p[4] = {c.trans.x(), c.trans.y(), c.trans.z() + m * 4096, 0};
+      if (pre_transformed) {
+        const float ndc = proj.a + proj.b / (m * proj.w_per_meter);
+        p[0] = p[1] = .5f;
+        p[2] = (ndc + 1) / 2;
+      }
+      const Vector4f r = run(program, p, 3);
+      CHECK(r.w() > 0, "limit w");
+      return math::Vector2f(r.x() / r.w(), r.y() / r.w());
+    };
+    for (float limit : {0.f, .02f, .15f})
+      for (math::Vector2f head : {math::Vector2f(0, 0), math::Vector2f(2.5f, -.6f)})
+        for (float m : {.3f, 1.f, 2.f, 4.9f, 5.f, 30.f, 5000.f}) {
+          set.stereo_near_limit = limit;
+          set.stereo_head_strength = 1;
+          set.stereo_head_range = .15f;
+          out.begin_frame(1280, 720, true);
+          out.m_head = head;
+          // nothing gets nearer than the distance where the eyes alone reach the limit
+          const float part = std::max(1 - 5 / m, -limit / .03f);
+          for (int k = 0; k < 2; k++) {
+            out.begin_eye(k);
+            const float moved = .15f * std::tanh(.03f * head.x() / .15f) + (k ? .03f : -.03f);
+            const float moved_y = .15f * std::tanh(.03f * head.y() / .15f) * 16 / 9;
+            for (auto [program, is_pre] : {std::pair(world, false), std::pair(pre, true)}) {
+              const auto at = x_at(program, m, is_pre);
+              worst = std::max(
+                  {worst, std::fabs(at.x() - moved * part), std::fabs(at.y() - moved_y * part)});
+            }
+          }
+        }
+    printf("near limit: max error %.4f, in 4K pixels\n", worst * 1920);
+    CHECK(worst * 1920 < .5f, "near limit");
+    out.m_head = {0, 0};
+    // the HUD isn't limited
+    set.stereo_near_limit = 0;
+    set.stereo_hud_depth = -.02f;
+    out.begin_frame(1280, 720, true);
+    out.begin_eye(1);
+    out.set_scene_shift(false);
+    CHECK(std::fabs(x_at(world, 2, false).x() + .02f) < 1e-5, "limited HUD");
+    set.stereo_hud_depth = 0;
+    set.stereo_limit_near = false;
+
+    // cutscenes: less depth, reached smoothly
+    set.stereo_cutscene_depth = 0;
+    Gfx::g_in_cutscene = true;
+    out.m_cutscene_time = SDL_GetTicks() - 16;
+    out.begin_frame(1280, 720, true);
+    CHECK(out.separation() < .03f && out.separation() > .025f, "cutscene starts: %f",
+          out.separation());
+    auto wait = [&] {
+      for (int i = 0; i < 12; i++) {
+        out.m_cutscene_time = SDL_GetTicks() - 200;
+        out.begin_frame(1280, 720, true);
+      }
+    };
+    wait();
+    CHECK(out.separation() == 0, "flat cutscene");
+    out.begin_eye(0);
+    CHECK(std::fabs(x_at(world, 40, false).x()) < 1e-6, "flat");
+    set.stereo_cutscene_depth = 2;
+    wait();
+    CHECK(std::fabs(out.separation() - .06f) < 1e-6, "more depth");
+    set.stereo_hide_edges = true;
+    out.begin_frame(1280, 720, true);
+    CHECK(out.m_zoom >= 1.0599f, "zoom in cutscenes %f", out.m_zoom);
+    set.stereo_hide_edges = false;
+    Gfx::g_in_cutscene = false;
+    wait();
+    CHECK(std::fabs(out.separation() - .03f) < 1e-6, "after the cutscene");
+    set.stereo_cutscene_depth = 1;
+    set.stereo_separation = .02f;
+    set.stereo_head_range = .04f;
+    set.stereo_head_strength = .5f;
+  }
+  // 5i. a very small world
+  {
+    set.stereo_steady_scale = true;
+    set.stereo_limit = set.MAX_STEREO_SEPARATION;
+    set.stereo_scale = set.MIN_STEREO_SCALE;
+    set.stereo_convergence = 20;
+    out.begin_frame(1280, 720, true);
+    const float want = .02f * 5 / 20 / .05f * .8332f / proj.tan_x;
+    CHECK(std::fabs(out.separation() - std::min(want, .15f)) < 1e-5, "small world %f, not %f",
+          out.separation(), want);
+    set.stereo_scale = 1;
+    set.stereo_limit = .05f;
+    set.stereo_convergence = 5;
+    set.stereo_steady_scale = false;
+  }
   // 5f. the HUD can be moved, but not things that fill the screen
   {
     set.stereo_hud_depth = .01f;
@@ -669,6 +909,17 @@ int main(int, char** argv) {
     show();
     CHECK(window(.25f)[2] == 255 && window(.75f)[0] == 255, "swapped");
     set.stereo_swap_eyes = false;
+    set.stereo_mode = stereo::Mode::TOP_BOTTOM;
+    show();
+    auto at_height = [&](int y) {
+      std::array<u8, 4> p;
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glReadPixels(600, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
+      return p;
+    };
+    CHECK(at_height(350)[0] == 255 && at_height(190)[0] == 255 && at_height(170)[2] == 255 &&
+              at_height(5)[2] == 255,
+          "top and bottom");
     set.stereo_mode = stereo::Mode::ANAGLYPH;
     glEnable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
@@ -703,6 +954,19 @@ int main(int, char** argv) {
     CHECK(pair(0, .135f, .2f) == 0x4080e0 && pair(1, .135f, .2f) == 0x20242c, "behind");
     CHECK(pair(0, .705f, .2f) == 0x20242c && pair(1, .695f, .2f) == 0xf09030, "in front");
     out.set_test_picture(stereo::StereoOutput::TestPicture::NONE);
+    // drawing time
+    show();
+    glFinish();
+    out.m_time_gpu = out.m_time_cpu = out.m_time_frame = 0;
+    out.m_time_start = 0;
+    for (int i = 0; i < 5; i++) {
+      show();
+      glFinish();
+      SDL_Delay(5);
+    }
+    CHECK(out.m_time_gpu > 0 && out.m_time_cpu > 0 && out.m_time_frame > 4, "times %f %f %f",
+          out.m_time_gpu, out.m_time_cpu, out.m_time_frame);
+    CHECK(out.speed().find("fps") != std::string::npos, "%s", out.speed().c_str());
     // 3D screenshots
     out.request_screenshot();
     CHECK(out.take_screenshot_request() && !out.take_screenshot_request(), "screenshot");

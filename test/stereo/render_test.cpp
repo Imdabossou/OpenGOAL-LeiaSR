@@ -388,6 +388,36 @@ int main(int, char** argv) {
         g_colors[1] = blue;
         frame();
       }
+      // drawn smaller or larger, but shown at the same size
+      for (int percent : {50, 150, 100}) {
+        Gfx::g_debug_settings.stereo_resolution = percent;
+        frame();
+        CHECK(r->m_fbo_state.render_fbo->width == 320 * percent / 100 &&
+                  r->m_second_eye_fbo_state.render_fbo->height == 180 * percent / 100,
+              "game %d is %d wide", game, r->m_fbo_state.render_fbo->width);
+        expect("other resolution", red, blue);
+        if (blit >= 0) {
+          // changed while the game is paused
+          frame(0x10);
+          g_colors[0] = g_colors[1] = gray;
+          frame(0x11);
+          expect("paused", red, blue);
+          Gfx::g_debug_settings.stereo_resolution = 80;
+          frame(0x11);
+          frame(0x11);
+          expect("resolution changed during a pause", red, blue);
+          mode = stereo::Mode::OFF;
+          frame(0x11);
+          CHECK(near(pixel(0, 320, 180), red) || near(pixel(0, 320, 180), blue),
+                "game %d is black when 3D is turned off during a pause", game);
+          CHECK(r->m_fbo_state.render_fbo->width == 320, "game %d 2D resolution", game);
+          mode = stereo::Mode::SIDE_BY_SIDE;
+          g_colors[0] = red;
+          g_colors[1] = blue;
+          Gfx::g_debug_settings.stereo_resolution = percent;
+          frame();
+        }
+      }
       // new window size
       o.window_framebuffer_width = o.draw_region_width = 600;
       o.game_res_w = 300;

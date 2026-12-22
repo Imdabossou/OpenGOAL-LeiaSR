@@ -25,6 +25,8 @@ static struct {
   bool act = true, tracked = true;
   bool act_modes = true;
   bool eyes_too_early = false;
+  bool can_delay = true;
+  int delay = -1, delay_calls = 0;
   int act_mode = SR_ACT_MODE_DYNAMIC;
   float act_fixed = .02f, act_moving = .01f;
   SrPoint3f left{-32, 10, 600}, right{32, 10, 600};
@@ -87,6 +89,12 @@ SrResult SR_CALL srWeaverGetPredictedEyePositions(SrWeaver, SrPoint3f* l, SrPoin
 }
 static SrResult act() {
   return sim.act ? SR_SUCCESS : SR_ERROR_FEATURE_NOT_SUPPORTED;
+}
+SrResult SR_CALL srWeaverSetLatencyInFrames(SrWeaver, uint64_t frames) {
+  sim.delay_calls++;
+  if (sim.can_delay)
+    sim.delay = frames;
+  return sim.can_delay ? SR_SUCCESS : SR_ERROR_FEATURE_NOT_SUPPORTED;
 }
 SrResult SR_CALL srWeaverGetACTMode(SrWeaver, SrACTMode* m) {
   *m = (SrACTMode)sim.act_mode;
@@ -459,6 +467,46 @@ int main() {
   CHECK(g_output.report().find("not supported") != std::string::npos);
   start([] {});
   CHECK(g_output.has_ghosting_control());
+  // prediction: LeiaSR keeps its own value, unless the user wants another one
+  start([] {});
+  frames(3);
+  CHECK(sim.delay_calls == 0 && g_output.has_delay_control());
+  set.stereo_eye_delay = 2;
+  frames(3);
+  CHECK(sim.delay == 2 && sim.delay_calls == 1);
+  set.stereo_eye_delay = 0;
+  frames(2);
+  CHECK(sim.delay == 0 && sim.delay_calls == 2);
+  const int instances = sim.instances;
+  set.stereo_eye_delay = set.STEREO_EYE_DELAY_AUTO;
+  frames(5);
+  // only a new instance has LeiaSR's value again
+  CHECK(sim.instances == instances + 1 && sim.delay_calls == 2 && sim.weaves > 0);
+  start([] { sim.can_delay = false; });
+  set.stereo_eye_delay = 1;
+  frames(5);
+  CHECK(sim.delay_calls == 1 && !g_output.has_delay_control());
+  CHECK(g_output.report().find("changing") == std::string::npos);
+  set.stereo_eye_delay = set.STEREO_EYE_DELAY_AUTO;
+
+  // head tracking options
+  start([] {});
+  set.stereo_head_tracking = true;
+  set.stereo_head_recenter = set.stereo_head_vertical = false;
+  set.stereo_head_smoothing = 0;
+  frames(3);
+  sim.left = {0, 26, 600};
+  sim.right = {64, 26, 600};
+  frames(1);
+  CHECK(std::abs(g_output.m_head.x() - 1) < 1e-3f && g_output.m_head.y() == 0);
+  frames(3000);
+  CHECK(std::abs(g_output.m_head.x() - 1) < 1e-3f);  // doesn't become the middle
+  g_output.center_head();
+  frames(1);
+  CHECK(g_output.m_head.length() < 1e-3f);
+  set.stereo_head_tracking = false;
+  set.stereo_head_recenter = set.stereo_head_vertical = true;
+  set.stereo_head_smoothing = 1;
   g_output.shutdown();
   CHECK(sim.alive == 0 && old_sim.alive == 0);
   CHECK(glGetError() == GL_NO_ERROR);

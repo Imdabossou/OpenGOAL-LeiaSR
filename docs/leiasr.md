@@ -33,38 +33,65 @@ No game files are included: you need a disc image (`.iso`) made from your own co
 Each game has its own settings, so Jak 1, 2 and 3 can be set up differently. They are saved when the game
 is closed.
 
+The settings are in tabs. `Reset 3D Settings` goes back to the defaults, and `Undo` takes back the last reset,
+paste, load or save.
+
 ### Depth
 
 | Setting | What it does |
 |---|---|
 | Keep Steady | `World Scale` (default): the world always looks the same size, and the game adjusts the depth when the screen distance changes. `Depth`: the depth is fixed, and the size can seem to change. |
-| World Scale | How big the world looks. Lower gives more depth, but looks more like a model. |
-| Depth Limit | The depth never gets stronger than this. Lower it if distant things look double. |
+| World Scale | How big the world looks, from 0.05 to 10. Lower gives more depth, but looks more like a model. |
+| Depth Limit | The depth never gets stronger than this. Lower it if distant things look double. If the world doesn't get smaller any more, raise it: the line below it says so. |
 | Depth | The strength of the effect, if the depth is kept steady |
 | Presets | `Subtle`, `Normal` and `Strong` |
-
-### Screen distance
-
-| Setting | What it does |
-|---|---|
-| Automatic Screen Distance | Follows how close things are. It moves smoothly, and jumps when the camera cuts to another view. Off by default. |
-| Pop-Out | For the automatic distance. `None`: almost everything is behind the screen, like looking through a window. `A Little`: the main character is about level with the screen. `More`: near things come out of it. |
+| Automatic Screen Distance | Follows how close things are. Off by default. |
+| Pop-Out | For the automatic distance. `None`: almost everything is behind the screen, like looking through a window. `A Little`: the main character is about level with the screen. `More`: near things come out of it. `Custom` uses the slider below it. |
+| Adjustment Speed | How quickly the automatic distance follows |
+| Jump When the Camera Cuts | Go to the new view at once. Off: move there smoothly. |
 | Screen Distance | Things at this distance are on the surface of the screen. Nearer things come out of it. |
 
-### Picture and LeiaSR
+### Comfort
 
 | Setting | What it does |
 |---|---|
+| Limit Close Objects | Stops rocks, sparks and other things near the camera from coming too far out of the screen. Off by default. `Closest` sets how far they may come: at 0, nothing comes out. The ground right in front of the camera can look slightly bent. |
+| Depth in Cutscenes | `100%` is the same as while you play, `0%` is flat, and up to `200%` is deeper |
 | HUD Depth | Moves the HUD and menus in front of the screen (lower) or behind it (higher) |
 | Hide Edges | Zooms in to hide the left and right edges, where things can be missing for one eye |
-| Swap Eyes | For side-by-side and red/cyan, if the depth looks inside out |
-| Head Tracking | Experimental. Move your head to look around things a bit, like through a window. It gets used to a new way of sitting in about 20 seconds. |
+| Swap Eyes | For the modes without LeiaSR, if the depth looks inside out |
+
+### Head and Eyes
+
+| Setting | What it does |
+|---|---|
+| Head Tracking | Experimental. Move your head to look around things a bit, like through a window. |
+| Strength, Smoothing, Movement Range | How much the picture moves, how quickly it follows, and how far it can go. Less smoothing follows quicker, but can shake. |
+| Up and Down | Turn this off to only follow your head to the left and right |
+| Center Slowly, Center Now | Get used to a new way of sitting, slowly or at once |
+| Eye Prediction | How far LeiaSR looks ahead while your head moves. Try another value if the picture only looks wrong while you move. Needs LeiaSR 1.39. |
 | Ghosting Reduction | For faint double images. `Automatic` leaves it to LeiaSR. Needs LeiaSR 1.39. |
 | Reconnect LeiaSR | Try again after connecting the display or starting the runtime |
-| Copy Report | Copies the details of the connection and your 3D settings, to paste in a bug report. `Runtime` says which LeiaSR is used. |
 
-The other modes are `Side-by-Side` (half width, for other 3D displays) and `Red/Cyan Glasses`, which works
-on any screen with cheap paper glasses.
+### Speed
+
+This tab shows the frame rate, and how long the graphics card and the processor need for each frame.
+`3D Resolution` is a percentage of the resolution in the game's own menu, and only used while 3D is on. Lower
+is faster. Above 100% is sharper, but needs a strong graphics card.
+
+### My Setups
+
+- **Copy Settings** makes a short text with your 3D settings, to send to somebody. **Paste Settings** uses such a
+  text. The settings about your own PC, such as shortcuts and the 3D resolution, are not shared.
+- **Saved setups:** save up to five for each game, and switch between them.
+
+`Copy Report`, above the tabs, copies the details of the connection and your settings to paste in a bug report.
+`Runtime` says which LeiaSR is used.
+
+### Other displays
+
+The other modes are `Side-by-Side` (half width) and `Top-and-Bottom` (half height) for other 3D displays, and
+`Red/Cyan Glasses`, which works on any screen with cheap paper glasses.
 
 ### Shortcuts
 
@@ -75,14 +102,15 @@ on any screen with cheap paper glasses.
 | `F8` | hold `R3`, d-pad up | More depth |
 | `F9` | hold `R3`, d-pad right | Save a 3D screenshot, with both eyes side by side at full size |
 
-While `R3` is held, the game doesn't get the d-pad. Turn `Controller Shortcuts` off if that's in the way.
-The message on the screen says where a screenshot was saved.
+In the `Shortcuts` tab you can choose other F keys, hold `L3` or `Select` instead of `R3`, change how big each
+step is, or turn shortcuts and their messages off. While the button is held, the game doesn't get the d-pad. It
+still gets the button itself, so `Select` can also open the map.
 
 ## Good to know
 
-- Each frame is drawn twice, so it needs about twice the graphics power. Lower the game resolution or
-  MSAA if the frame rate drops.
-- Menus and subtitles are flat. `HUD Depth` moves them.
+- Each frame is drawn twice, so it needs about twice the graphics power. If the frame rate drops, lower
+  `3D Resolution` in the `Speed` tab, or MSAA.
+- Menus and subtitles are flat, including the ring in the menus of Jak 2 and 3. `HUD Depth` moves them.
 - The game leaves out things that are just outside its normal view. The scenery is extended for 3D, but the
   sky, water and characters can have a thin gap or appear late at the left and right edges. It's wider with
   more depth, and with head tracking. `Hide Edges` zooms in to cover it.

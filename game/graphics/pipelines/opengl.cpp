@@ -341,19 +341,15 @@ GLDisplay::GLDisplay(SDL_Window* window, SDL_GLContext gl_context, bool is_main)
       CommandBinding(SDLK_F2, [&]() { m_take_screenshot_next_frame = true; }));
 
   // stereoscopic 3D
-  auto stereo_key = [&](u32 key, bool allow_repeat, std::function<void()> action) {
+  for (int number = 1; number <= 12; number++) {
     m_input_manager->register_command(
         CommandBinding::Source::KEYBOARD,
-        CommandBinding(key, [allow_repeat, action](const SDL_Event& event) {
-          if (event.type == SDL_EVENT_KEY_DOWN && (allow_repeat || event.key.repeat == 0)) {
-            action();
+        CommandBinding(SDLK_F1 + number - 1, [number](const SDL_Event& event) {
+          if (event.type == SDL_EVENT_KEY_DOWN) {
+            stereo::g_output.handle_function_key(number, event.key.repeat != 0);
           }
         }));
-  };
-  stereo_key(SDLK_F6, false, [] { stereo::g_output.toggle(); });
-  stereo_key(SDLK_F7, true, [] { stereo::g_output.change_depth(-1); });
-  stereo_key(SDLK_F8, true, [] { stereo::g_output.change_depth(1); });
-  stereo_key(SDLK_F9, false, [] { stereo::g_output.request_screenshot(); });
+  }
 
   const auto& bind = Gfx::g_debug_settings.toggle_fullscreen_key;
 

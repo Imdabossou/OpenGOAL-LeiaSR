@@ -1367,10 +1367,13 @@ void OpenGLRenderer::render(DmaFollower dma,
   const bool is_stereo = stereo::g_output.begin_frame(settings.window_framebuffer_width,
                                                       settings.window_framebuffer_height,
                                                       !settings.internal_res_screenshot);
+  RenderOptions pass_settings = settings;
+  pass_settings.game_res_w = stereo::g_output.scaled_resolution(settings.game_res_w);
+  pass_settings.game_res_h = stereo::g_output.scaled_resolution(settings.game_res_h);
   if (is_stereo) {
     stereo::g_output.begin_eye(0);
     m_is_last_pass = false;
-    render_pass(dma, settings, movie_frame, movie_caption_chain);
+    render_pass(dma, pass_settings, movie_frame, movie_caption_chain);
     if (m_fbo_state.render_fbo) {
       stereo::g_output.capture_depth(m_fbo_state.render_fbo->fbo_id, m_fbo_state.render_fbo->width,
                                      m_fbo_state.render_fbo->height,
@@ -1381,7 +1384,7 @@ void OpenGLRenderer::render(DmaFollower dma,
     swap_eye_framebuffers();
   }
   m_is_last_pass = true;
-  render_pass(dma, settings, movie_frame, movie_caption_chain);
+  render_pass(dma, pass_settings, movie_frame, movie_caption_chain);
   if (is_stereo) {
     swap_eye_framebuffers();
     if (stereo::g_output.take_screenshot_request()) {

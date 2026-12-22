@@ -8,6 +8,7 @@
 #include "common/util/font/font_utils.h"
 
 #include "game/external/discord_jakx.h"
+#include "game/graphics/gfx.h"
 #include "game/kernel/common/Symbol4.h"
 #include "game/kernel/common/kmachine.h"
 #include "game/kernel/common/kscheme.h"
@@ -78,6 +79,9 @@ std::string discord_event_state(const DiscordInfo& info) {
 }  // namespace
 
 void update_discord_rpc(u32 discord_info) {
+  // for stereoscopic 3D, also without Discord
+  Gfx::g_in_cutscene = discord_info && Ptr<DiscordInfo>(discord_info)->cutscene != offset_of_s7();
+
   if (gDiscordRpcEnabled) {
     DiscordRichPresence rpc;
     char large_image_key[128];
