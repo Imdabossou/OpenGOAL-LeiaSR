@@ -199,10 +199,34 @@ void OpenGlDebugGui::draw(const DmaStats& dma_stats) {
         }
         ImGui::SliderFloat("Depth", &settings.stereo_separation, 0.f,
                            settings.MAX_STEREO_SEPARATION, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SliderFloat("Screen Distance (m)", &settings.stereo_convergence,
-                           settings.MIN_STEREO_CONVERGENCE, settings.MAX_STEREO_CONVERGENCE, "%.1f",
-                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        for (const auto& [name, depth] : std::initializer_list<std::pair<const char*, float>>{
+                 {"Subtle", 0.01f},
+                 {"Normal", settings.DEFAULT_STEREO_SEPARATION},
+                 {"Strong", 0.04f}}) {
+          if (ImGui::Button(name)) {
+            settings.stereo_separation = depth;
+          }
+          ImGui::SameLine();
+        }
+        ImGui::TextUnformatted("Depth presets");
+        ImGui::Checkbox("Automatic Screen Distance", &settings.stereo_auto_convergence);
+        ImGui::BeginDisabled(settings.stereo_auto_convergence);
+        float automatic = stereo::g_output.convergence();
+        ImGui::SliderFloat(
+            "Screen Distance (m)",
+            settings.stereo_auto_convergence ? &automatic : &settings.stereo_convergence,
+            settings.MIN_STEREO_CONVERGENCE, settings.MAX_STEREO_CONVERGENCE, "%.1f",
+            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        ImGui::EndDisabled();
         ImGui::Checkbox("Keep Proportions", &settings.stereo_keep_proportions);
+        if (ImGui::Button("Reset 3D Settings")) {
+          const game_settings::DebugSettings defaults;
+          settings.stereo_separation = defaults.stereo_separation;
+          settings.stereo_convergence = defaults.stereo_convergence;
+          settings.stereo_auto_convergence = defaults.stereo_auto_convergence;
+          settings.stereo_keep_proportions = defaults.stereo_keep_proportions;
+        }
+        ImGui::TextUnformatted("Keys: F6 3D on/off, F7 less depth, F8 more depth");
         ImGui::TextUnformatted(stereo::g_output.status().c_str());
         if (settings.stereo_mode == stereo::Mode::LEIASR) {
           if (ImGui::Button("Reconnect LeiaSR")) {

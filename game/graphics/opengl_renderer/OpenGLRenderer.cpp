@@ -1371,6 +1371,11 @@ void OpenGLRenderer::render(DmaFollower dma,
     stereo::g_output.begin_eye(0);
     m_is_last_pass = false;
     render_pass(dma, settings, movie_frame, movie_caption_chain);
+    if (m_fbo_state.render_fbo) {
+      stereo::g_output.capture_depth(m_fbo_state.render_fbo->fbo_id, m_fbo_state.render_fbo->width,
+                                     m_fbo_state.render_fbo->height,
+                                     m_fbo_state.render_fbo->multisampled);
+    }
     stereo::g_output.begin_eye(1);
     // some effects use the previous frame, so each eye needs its own framebuffer.
     swap_eye_framebuffers();

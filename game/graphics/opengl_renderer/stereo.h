@@ -67,6 +67,9 @@ class StereoOutput {
   void set_scene_shift(bool enable);
   // Remember the projection used by the game.
   void set_projection(const GoalBackgroundCameraData& camera);
+  // Call after an eye was drawn, with the framebuffer it was drawn to. Used to find out how far
+  // away things are, for the automatic convergence.
+  void capture_depth(GLuint fbo, int w, int h, bool multisampled);
   // Show the finished pair in the window.
   void present();
   // Must be called while the GL context still exists.
@@ -83,6 +86,14 @@ class StereoOutput {
   const std::string& report() const { return m_report; }
   void retry_leiasr();
 
+  // for the keys
+  void toggle();
+  void change_separation(float amount);
+  // what a key did, shown for a short time. Empty if there is nothing to show.
+  std::string message() const;
+  // the convergence that is being used, in meters
+  float convergence() const { return m_convergence; }
+
  private:
   void upload_params(const math::Vector4f& params);
   bool update_target(int w, int h);
@@ -93,6 +104,9 @@ class StereoOutput {
   void weave();
   void check_lens();
   void blit_side_by_side();
+  void update_convergence();
+  void read_depth();
+  void set_message(const std::string& text);
 
   SDL_Window* m_window = nullptr;
   bool m_active = false;
@@ -114,6 +128,24 @@ class StereoOutput {
   bool m_sr_failed = false;
   int m_sr_restarts = 0;
   u64 m_next_lens_check = 0;  // in ms
+
+  // automatic convergence
+  static constexpr int DEPTH_W = 64;
+  static constexpr int DEPTH_H = 36;
+  GLuint m_depth_fbo[2] = {};  // small copy, and a full size one if a multisample resolve is needed
+  GLuint m_depth_rbo[2] = {};
+  int m_depth_resolve_w = 0;
+  int m_depth_resolve_h = 0;
+  GLuint m_depth_pbo = 0;
+  GLsync m_depth_fence = nullptr;  // set while a copy is on its way
+  Projection m_depth_projection;
+  float m_convergence = 5.f;
+  float m_convergence_target = 0.f;  // 0 if not known yet
+  bool m_was_auto = false;
+  u64 m_convergence_time = 0;
+
+  std::string m_message;
+  u64 m_message_end = 0;
   std::string m_report;
   std::string m_status = "Off";
 };

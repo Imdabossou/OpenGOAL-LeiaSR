@@ -32,10 +32,21 @@ No game files are included: you need a disc image (`.iso`) made from your own co
 |---|---|
 | Mode | `Off`, `LeiaSR`, or `Side-by-Side` (half width, for other 3D displays and for testing) |
 | Depth | The strength of the effect. Lower it if distant things look double. |
+| Depth presets | `Subtle`, `Normal` and `Strong` set the depth to 0.01, 0.02 or 0.04. |
+| Automatic Screen Distance | Follows how close things are, so that near ones don't come out of the screen too far. Off by default. |
 | Screen Distance | Things at this distance are on the surface of the screen. Nearer things come out of it. |
 | Keep Proportions | On: shapes are right, but a thin strip at the top and bottom of the view is cut off, more with a higher Depth. Off: the full height is visible, but the view is stretched sideways a little. |
+| Reset 3D Settings | Puts everything above back to its default, except the mode |
 | Reconnect LeiaSR | Try again after connecting the display or starting the runtime |
 | Copy Report | Copies the details of the connection to the display, to paste in a bug report. `Runtime` says which LeiaSR is used. |
+
+These keys work without opening the menu:
+
+| Key | What it does |
+|---|---|
+| `F6` | Turn 3D on or off |
+| `F7` | Less depth |
+| `F8` | More depth |
 
 The settings are saved when the game is closed.
 

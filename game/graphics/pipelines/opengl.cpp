@@ -339,6 +339,20 @@ GLDisplay::GLDisplay(SDL_Window* window, SDL_GLContext gl_context, bool is_main)
       CommandBinding::Source::KEYBOARD,
       CommandBinding(SDLK_F2, [&]() { m_take_screenshot_next_frame = true; }));
 
+  // stereoscopic 3D
+  auto stereo_key = [&](u32 key, bool allow_repeat, std::function<void()> action) {
+    m_input_manager->register_command(
+        CommandBinding::Source::KEYBOARD,
+        CommandBinding(key, [allow_repeat, action](const SDL_Event& event) {
+          if (event.type == SDL_EVENT_KEY_DOWN && (allow_repeat || event.key.repeat == 0)) {
+            action();
+          }
+        }));
+  };
+  stereo_key(SDLK_F6, false, [] { stereo::g_output.toggle(); });
+  stereo_key(SDLK_F7, true, [] { stereo::g_output.change_separation(-.002f); });
+  stereo_key(SDLK_F8, true, [] { stereo::g_output.change_separation(.002f); });
+
   const auto& bind = Gfx::g_debug_settings.toggle_fullscreen_key;
 
   m_input_manager->register_command(
@@ -695,6 +709,15 @@ void GLDisplay::render() {
   }
   {
     auto p = scoped_prof("imgui-render");
+    if (const auto message = stereo::g_output.message(); !message.empty()) {
+      // also shown while the menu is hidden
+      const ImVec2 pos(20, 40), size = ImGui::CalcTextSize(message.c_str());
+      auto* list = ImGui::GetForegroundDrawList();
+      list->AddRectFilled(ImVec2(pos.x - 8, pos.y - 6),
+                          ImVec2(pos.x + size.x + 8, pos.y + size.y + 6), IM_COL32(0, 0, 0, 190),
+                          4);
+      list->AddText(pos, IM_COL32_WHITE, message.c_str());
+    }
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   }

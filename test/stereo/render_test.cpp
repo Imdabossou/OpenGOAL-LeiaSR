@@ -204,6 +204,8 @@ int main(int, char** argv) {
 
     for (int msaa : {1, 4}) {
       o.msaa_samples = msaa;
+      // this must not change anything here
+      Gfx::g_debug_settings.stereo_auto_convergence = msaa == 4;
       // normal 2D
       mode = stereo::Mode::OFF;
       g_colors[0] = green;

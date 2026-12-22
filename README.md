@@ -15,7 +15,9 @@ OpenGOAL team doesn't support it, so please report problems
   installed on the PC.
 - **Side-by-side output:** for other 3D displays, or to try it without one.
 - **3D settings in the game:** press `Left Alt`, then open `Settings` > `Stereoscopic 3D` to change the
-  strength of the depth and what appears level with the screen.
+  strength of the depth and what appears level with the screen. There are presets, and it can follow
+  the scene automatically.
+- **Shortcut keys:** `F6` turns 3D on or off, and `F7` and `F8` change the depth while you play.
 - **Flat menus and subtitles**, so that text stays easy to read.
 - **Copy Report** button, which explains why 3D isn't working.
 

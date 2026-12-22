@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "common/log/log.h"
 
@@ -64,6 +65,8 @@ float stereo_screen_v(float v, float center) {
 namespace {
 constexpr float METER = 4096.f;
 constexpr float DEPTH_SCALE = 8388608.f;
+// see STEREO_MAX_SCENE_Z
+constexpr float MAX_SCENE_Z = 16761000.f / DEPTH_SCALE - 1.f;
 constexpr math::Vector4f FLAT_PARAMS(0.f, 0.f, 1.f, 1.f);
 }  // namespace
 
@@ -146,6 +149,9 @@ bool StereoOutput::begin_frame(int window_w, int window_h, bool allow) {
     shutdown_leiasr();
   }
 
+  if (mode != Mode::OFF) {
+    Gfx::g_debug_settings.stereo_last_mode = mode;
+  }
   if (mode == Mode::OFF) {
     m_sr_failed = false;
     m_sr_restarts = 0;
@@ -160,6 +166,8 @@ bool StereoOutput::begin_frame(int window_w, int window_h, bool allow) {
     }
     m_active = ready && update_target(window_w, window_h);
   }
+
+  update_convergence();
 
   if (m_active) {
     glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
@@ -188,7 +196,7 @@ void StereoOutput::set_scene_shift(bool enable) {
   m_shift_enabled = enable;
   const auto& settings = Gfx::g_debug_settings;
   upload_params(enable ? shader_params(m_projection, m_eye == 0 ? -1.f : 1.f,
-                                       settings.stereo_separation, settings.stereo_convergence,
+                                       settings.stereo_separation, m_convergence,
                                        settings.stereo_keep_proportions)
                        : FLAT_PARAMS);
 }
@@ -199,6 +207,164 @@ void StereoOutput::set_projection(const GoalBackgroundCameraData& camera) {
   if (proj.valid) {
     m_projection = proj;
   }
+}
+
+void StereoOutput::capture_depth(GLuint fbo, int w, int h, bool multisampled) {
+  if (!m_active || !Gfx::g_debug_settings.stereo_auto_convergence || m_depth_fence ||
+      !m_projection.valid) {
+    return;
+  }
+  GLint old_read = 0, old_draw = 0;
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw);
+  const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+  glDisable(GL_SCISSOR_TEST);
+
+  // the format has to be the same as in make_fbo
+  auto make_buffer = [&](int i, int buffer_w, int buffer_h) {
+    if (!m_depth_fbo[i]) {
+      glGenFramebuffers(1, &m_depth_fbo[i]);
+      glGenRenderbuffers(1, &m_depth_rbo[i]);
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, m_depth_rbo[i]);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, buffer_w, buffer_h);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_depth_fbo[i]);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
+                              m_depth_rbo[i]);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+  };
+  if (!m_depth_pbo) {
+    make_buffer(0, DEPTH_W, DEPTH_H);
+    glGenBuffers(1, &m_depth_pbo);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, m_depth_pbo);
+    glBufferData(GL_PIXEL_PACK_BUFFER, DEPTH_W * DEPTH_H * sizeof(float), nullptr, GL_STREAM_READ);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  }
+
+  // The things at the edges matter less, and the HUD is there.
+  const int x0 = w * 3 / 20, x1 = w - x0, y0 = h * 3 / 20, y1 = h - y0;
+  if (multisampled) {
+    // can't be scaled in the same step
+    if (m_depth_resolve_w != w || m_depth_resolve_h != h) {
+      make_buffer(1, w, h);
+      m_depth_resolve_w = w;
+      m_depth_resolve_h = h;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_depth_fbo[1]);
+    glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    fbo = m_depth_fbo[1];
+  }
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_depth_fbo[0]);
+  glBlitFramebuffer(x0, y0, x1, y1, 0, 0, DEPTH_W, DEPTH_H, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+
+  // read it in a later frame, to not wait for the GPU
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, m_depth_fbo[0]);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, m_depth_pbo);
+  glReadPixels(0, 0, DEPTH_W, DEPTH_H, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  m_depth_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  m_depth_projection = m_projection;
+
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, old_read);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, old_draw);
+  if (scissor) {
+    glEnable(GL_SCISSOR_TEST);
+  }
+}
+
+// Get the result of capture_depth, if it's there, and choose a new convergence.
+void StereoOutput::read_depth() {
+  if (!m_depth_fence) {
+    return;
+  }
+  const GLenum state = glClientWaitSync(m_depth_fence, GL_SYNC_FLUSH_COMMANDS_BIT, 0);
+  if (state == GL_TIMEOUT_EXPIRED) {
+    return;
+  }
+  glDeleteSync(m_depth_fence);
+  m_depth_fence = nullptr;
+
+  std::vector<float> depth(DEPTH_W * DEPTH_H);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, m_depth_pbo);
+  glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, depth.size() * sizeof(float), depth.data());
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+
+  std::vector<float> distances;
+  const auto& proj = m_depth_projection;
+  for (float value : depth) {
+    const float ndc = value * 2.f - 1.f;
+    // skip the background, and 2D things
+    if (value <= 0.f || ndc > MAX_SCENE_Z) {
+      continue;
+    }
+    const float distance = proj.b / ((ndc - proj.a) * proj.w_per_meter);
+    if (std::isfinite(distance) && distance > 0.25f) {
+      distances.push_back(distance);
+    }
+  }
+  if (distances.size() < depth.size() / 20) {
+    return;  // a menu, a video, or the sky. Keep the last one.
+  }
+  // the nearest things, without small ones
+  const auto near_it = distances.begin() + distances.size() / 10;
+  std::nth_element(distances.begin(), near_it, distances.end());
+  // They come out of the screen a bit, and most of the scene is behind it.
+  m_convergence_target =
+      std::clamp(*near_it * 1.2f, game_settings::DebugSettings::MIN_STEREO_CONVERGENCE,
+                 game_settings::DebugSettings::MAX_STEREO_CONVERGENCE);
+}
+
+void StereoOutput::update_convergence() {
+  const auto& settings = Gfx::g_debug_settings;
+  const u64 now = SDL_GetTicks();
+  const float seconds = std::min<u64>(now - m_convergence_time, 100) / 1000.f;
+  m_convergence_time = now;
+
+  read_depth();
+  if (!settings.stereo_auto_convergence) {
+    m_convergence = settings.stereo_convergence;
+    m_was_auto = false;
+    return;
+  }
+  if (!m_was_auto) {
+    m_was_auto = true;
+    m_convergence_target = 0.f;  // may be from a long time ago
+  }
+  if (m_convergence_target <= 0.f) {
+    return;
+  }
+  // Slow enough to not be noticed, but faster if something is uncomfortably close.
+  const float change = std::log(m_convergence_target / m_convergence);
+  const float time = change < 0.f ? 0.25f : 0.8f;
+  m_convergence *= std::exp(change * (1.f - std::exp(-seconds / time)));
+}
+
+void StereoOutput::toggle() {
+  auto& settings = Gfx::g_debug_settings;
+  const bool enable = settings.stereo_mode == Mode::OFF;
+  settings.stereo_mode = enable ? settings.stereo_last_mode : Mode::OFF;
+  set_message(enable ? "3D on" : "3D off");
+}
+
+void StereoOutput::change_separation(float amount) {
+  auto& settings = Gfx::g_debug_settings;
+  settings.stereo_separation =
+      std::clamp(settings.stereo_separation + amount, 0.f, settings.MAX_STEREO_SEPARATION);
+  set_message(fmt::format("3D depth: {:.3f}{}", settings.stereo_separation,
+                          settings.stereo_mode == Mode::OFF ? " (3D is off)" : ""));
+}
+
+void StereoOutput::set_message(const std::string& text) {
+  m_message = text;
+  m_message_end = SDL_GetTicks() + 2000;
+}
+
+std::string StereoOutput::message() const {
+  return SDL_GetTicks() < m_message_end ? m_message : "";
 }
 
 void StereoOutput::present() {
@@ -231,6 +397,24 @@ void StereoOutput::shutdown() {
   if (m_ubo) {
     glDeleteBuffers(1, &m_ubo);
   }
+  if (m_depth_fence) {
+    glDeleteSync(m_depth_fence);
+    m_depth_fence = nullptr;
+  }
+  for (int i = 0; i < 2; i++) {
+    if (m_depth_fbo[i]) {
+      glDeleteFramebuffers(1, &m_depth_fbo[i]);
+      glDeleteRenderbuffers(1, &m_depth_rbo[i]);
+    }
+    m_depth_fbo[i] = 0;
+    m_depth_rbo[i] = 0;
+  }
+  if (m_depth_pbo) {
+    glDeleteBuffers(1, &m_depth_pbo);
+    m_depth_pbo = 0;
+  }
+  m_depth_resolve_w = 0;
+  m_depth_resolve_h = 0;
   m_tex = 0;
   m_fbo = 0;
   m_ubo = 0;

@@ -253,6 +253,140 @@ int main(int, char** argv) {
   glReadPixels(2000, 100, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px[1]);
   CHECK(px[0][0] == 255 && px[0][2] == 0 && px[1][0] == 0 && px[1][2] == 255, "eye halves");
   out.present();
+  // 5b. automatic screen distance, on a picture with things at known distances
+  {
+    const auto depth_at = [&](float m) {
+      return (proj.a + proj.b / (m * proj.w_per_meter) + 1) / 2;
+    };
+    GLuint fbo, rbo[2];
+    glGenFramebuffers(1, &fbo);
+    glGenRenderbuffers(2, rbo);
+    // each part covers the full height, from x to 640
+    struct Part {
+      int x;
+      double depth;
+    };
+    auto frames = [&](int samples, std::vector<Part> parts, int count) {
+      glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+      glBindRenderbuffer(GL_RENDERBUFFER, rbo[samples > 1]);
+      if (samples > 1)
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, 640, 360);
+      else
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, 640, 360);
+      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
+                                rbo[samples > 1]);
+      glDrawBuffer(GL_NONE);
+      glDepthMask(GL_TRUE);
+      glEnable(GL_SCISSOR_TEST);
+      for (auto& part : parts) {
+        glScissor(part.x, 0, 640 - part.x, 360);
+        glClearDepth(part.depth);
+        glClear(GL_DEPTH_BUFFER_BIT);
+      }
+      for (int i = 0; i < count; i++) {
+        out.m_convergence_time = SDL_GetTicks() - 50;  // 20 fps
+        out.begin_frame(1280, 720, true);
+        out.set_projection(c);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glScissor(3, 4, 5, 6);
+        glEnable(GL_SCISSOR_TEST);
+        out.capture_depth(fbo, 640, 360, samples > 1);
+        GLint bound, box[4];
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &bound);
+        glGetIntegerv(GL_SCISSOR_BOX, box);
+        CHECK(bound == (GLint)fbo && glIsEnabled(GL_SCISSOR_TEST) && box[0] == 3, "state");
+        glFinish();
+      }
+    };
+    auto close_to = [&](float want) { return std::fabs(out.convergence() / want - 1) < .02f; };
+    set.stereo_convergence = 7;
+    frames(1, {{0, depth_at(20)}}, 5);
+    CHECK(out.convergence() == 7 && !out.m_depth_fence, "manual %f", out.convergence());
+    set.stereo_auto_convergence = true;
+    for (int samples : {1, 4}) {
+      // everything at one distance
+      for (float m : {2.f, 10.f, 30.f}) {
+        frames(samples, {{0, depth_at(m)}}, 150);
+        CHECK(close_to(m * 1.2f), "auto %f for %f, %d samples", out.convergence(), m, samples);
+      }
+      // the near part is used, but not if it's tiny
+      frames(samples, {{0, depth_at(30)}, {400, depth_at(5)}}, 150);
+      CHECK(close_to(6), "near part: %f", out.convergence());
+      frames(samples, {{0, depth_at(20)}, {535, depth_at(3)}}, 150);
+      CHECK(close_to(24), "tiny part: %f", out.convergence());
+      // only the background or 2D things: keep it
+      frames(samples, {{0, 0.}}, 30);
+      CHECK(close_to(24), "background: %f", out.convergence());
+      frames(samples, {{0, 1.}}, 30);
+      CHECK(close_to(24), "2D: %f", out.convergence());
+      // limits
+      frames(samples, {{0, depth_at(900)}}, 200);
+      CHECK(close_to(50) && out.convergence() <= 50, "far limit: %f", out.convergence());
+      frames(samples, {{0, depth_at(.3f)}}, 200);
+      CHECK(close_to(.5f) && out.convergence() >= .5f, "near limit: %f", out.convergence());
+    }
+    // smooth: no jump, and quicker when something gets close
+    frames(1, {{0, depth_at(10)}}, 200);
+    float last = out.convergence(), biggest = 0;
+    int steps_near = 0, steps_far = 0;
+    for (; !close_to(2.4f) && steps_near < 300; steps_near++) {
+      frames(1, {{0, depth_at(2)}}, 1);
+      CHECK(out.convergence() <= last, "overshoot");
+      biggest = std::max(biggest, last / out.convergence());
+      last = out.convergence();
+    }
+    for (; !close_to(12) && steps_far < 300; steps_far++)
+      frames(1, {{0, depth_at(10)}}, 1);
+    printf("automatic: %.2f s to get closer, %.2f s to get further, biggest step %.0f%%\n",
+           steps_near * .05f, steps_far * .05f, (biggest - 1) * 100);
+    CHECK(biggest < 1.45f && steps_near < 30 && steps_far > steps_near && steps_far < 90, "speed");
+    // off again: exactly the manual value
+    set.stereo_auto_convergence = false;
+    out.begin_frame(1280, 720, true);
+    CHECK(out.convergence() == 7, "manual again");
+    set.stereo_convergence = 5;
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteRenderbuffers(2, rbo);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+  // 5c. keys
+  {
+    out.toggle();
+    CHECK(set.stereo_mode == stereo::Mode::OFF && out.message() == "3D off", "key off");
+    out.begin_frame(1280, 720, true);
+    out.toggle();
+    CHECK(set.stereo_mode == stereo::Mode::SIDE_BY_SIDE && out.message() == "3D on", "key on");
+    set.stereo_separation = .02f;
+    out.change_separation(.002f);
+    CHECK(std::fabs(set.stereo_separation - .022f) < 1e-6 && out.message() == "3D depth: 0.022",
+          "key depth %s", out.message().c_str());
+    out.change_separation(1);
+    CHECK(set.stereo_separation == set.MAX_STEREO_SEPARATION, "key depth max");
+    out.change_separation(-1);
+    CHECK(set.stereo_separation == 0, "key depth min");
+    set.stereo_separation = .02f;
+    out.m_message_end = 0;
+    CHECK(out.message().empty(), "message stays");
+    // settings are kept
+    set.stereo_auto_convergence = true;
+    set.stereo_keep_proportions = false;
+    const nlohmann::json j = set;
+    const auto loaded = j.get<game_settings::DebugSettings>();
+    CHECK(loaded.stereo_auto_convergence && !loaded.stereo_keep_proportions &&
+              loaded.stereo_last_mode == stereo::Mode::SIDE_BY_SIDE,
+          "saved settings");
+    auto old = j;
+    for (const char* key :
+         {"stereo_auto_convergence", "stereo_keep_proportions", "stereo_last_mode"})
+      old.erase(key);
+    const auto from_old = old.get<game_settings::DebugSettings>();
+    CHECK(!from_old.stereo_auto_convergence && from_old.stereo_keep_proportions &&
+              from_old.stereo_last_mode == stereo::Mode::LEIASR,
+          "settings of an older version");
+    set.stereo_auto_convergence = false;
+    set.stereo_keep_proportions = true;
+  }
   // 6. LeiaSR without a runtime: must fall back to normal 2D
   set.stereo_mode = stereo::Mode::LEIASR;
   Uint64 t = SDL_GetTicks();

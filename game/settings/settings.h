@@ -45,9 +45,14 @@ struct DebugSettings {
   static constexpr float MAX_STEREO_SEPARATION = 0.08f;
   static constexpr float MIN_STEREO_CONVERGENCE = 0.5f;
   static constexpr float MAX_STEREO_CONVERGENCE = 50.f;
+  static constexpr float DEFAULT_STEREO_SEPARATION = 0.02f;
+  static constexpr float DEFAULT_STEREO_CONVERGENCE = 5.f;
   StereoMode stereo_mode = StereoMode::OFF;
-  float stereo_separation = 0.02f;
-  float stereo_convergence = 5.f;
+  StereoMode stereo_last_mode = StereoMode::LEIASR;  // used when 3D is turned on with the key
+  float stereo_separation = DEFAULT_STEREO_SEPARATION;
+  float stereo_convergence = DEFAULT_STEREO_CONVERGENCE;
+  // choose the convergence from what is on the screen
+  bool stereo_auto_convergence = false;
   bool stereo_keep_proportions = true;
 
   u32 hide_imgui_key = SDLK_LALT;

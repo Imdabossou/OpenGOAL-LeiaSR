@@ -21,9 +21,11 @@ void to_json(json& j, const DebugSettings& obj) {
   json_serialize(text_max_range);
   json_serialize(hide_imgui_key);
   j["stereo_mode"] = static_cast<int>(obj.stereo_mode);
+  j["stereo_last_mode"] = static_cast<int>(obj.stereo_last_mode);
   json_serialize(stereo_separation);
   json_serialize(stereo_convergence);
   json_serialize(stereo_keep_proportions);
+  json_serialize(stereo_auto_convergence);
   j["toggle_fullscreen_key"] = obj.toggle_fullscreen_key;
 }
 
@@ -44,9 +46,16 @@ void from_json(const json& j, DebugSettings& obj) {
       obj.stereo_mode = static_cast<StereoMode>(mode);
     }
   }
+  if (j.contains("stereo_last_mode")) {
+    const int mode = j.at("stereo_last_mode");
+    if (mode > 0 && mode < static_cast<int>(StereoMode::MAX)) {
+      obj.stereo_last_mode = static_cast<StereoMode>(mode);
+    }
+  }
   json_deserialize_if_exists(stereo_separation);
   json_deserialize_if_exists(stereo_convergence);
   json_deserialize_if_exists(stereo_keep_proportions);
+  json_deserialize_if_exists(stereo_auto_convergence);
   obj.stereo_separation =
       std::clamp(obj.stereo_separation, 0.f, DebugSettings::MAX_STEREO_SEPARATION);
   obj.stereo_convergence = std::clamp(obj.stereo_convergence, DebugSettings::MIN_STEREO_CONVERGENCE,
