@@ -5,6 +5,16 @@ Acer SpatialLabs and ASUS Spatial Vision. The game is drawn once for each eye, s
 and not estimated from a 2D image. It is AI-assisted, unofficial, and not supported by the OpenGOAL
 team: please don't report problems with it to them.
 
+## Install it (Windows)
+
+No game files are included: you need a disc image (`.iso`) made from your own copy of the game.
+
+1. Unzip the package into its own new folder, not over an existing OpenGOAL install. The programs and
+   the `data` folder belong together, because the 3D effect is partly in `data`.
+2. Open a terminal in that folder and run `.\extractor.exe "C:\path\to\your-game.iso"`. This unpacks
+   and builds the game, then starts it. It takes several minutes, and is only needed once.
+3. After that, start the game with `.\gk.exe --game jak1 -- -boot -fakeiso` (or `jak2`, `jak3`).
+
 ## Use it
 
 1. Install the LeiaSR runtime that came with the display, or from
