@@ -1,3 +1,8 @@
+> [!NOTE]
+> This is an unofficial fork of [OpenGOAL](https://github.com/open-goal/jak-project) that adds
+> glasses-free 3D for LeiaSR displays. See [docs/leiasr.md](docs/leiasr.md). It is AI-assisted and not
+> supported by the OpenGOAL team, so please don't report problems with it to them.
+
 <p align="center">
   <img width="500" height="100%" src="./docs/img/logo-text-colored-new.png">
 </p>
