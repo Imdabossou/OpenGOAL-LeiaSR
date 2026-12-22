@@ -6,7 +6,7 @@ if not exist out mkdir out
 cd out
 
 rem LeiaSR is built like this
-set FAKE=cl /nologo /LD /MD /EHsc /std:c++17 /utf-8 /W0 /I"%~1\include" /I"%~1\third_party\OpenCV\include" /I"%~1\third_party\asio\include" /I"%~1\third_party\GLog\include"
+set FAKE=cl /nologo /LD /MD /EHsc /std:c++17 /utf-8 /W0 /DWIN32 /I"%~1\include" /I"%~1\third_party\OpenCV\include" /I"%~1\third_party\asio\include" /I"%~1\third_party\GLog\include"
 %FAKE% ..\fake_core.cpp /Fe:SimulatedRealityCore.dll || exit /b 1
 %FAKE% ..\fake_displays.cpp /Fe:SimulatedRealityDisplays.dll || exit /b 1
 %FAKE% ..\fake_opengl.cpp /Fe:SimulatedRealityOpenGL.dll || exit /b 1
