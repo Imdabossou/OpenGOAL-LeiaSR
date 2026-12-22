@@ -18,10 +18,11 @@ No game files are included: you need a disc image (`.iso`) made from your own co
 ## Use it
 
 1. LeiaSR must be installed, and its own demo must work. Both kinds are supported:
-   - the current [LeiaSR runtime from Leia](https://github.com/LeiaInc/LeiaSR-Runtime/releases), 1.39 or
-     newer
-   - the older one that came with the display, such as 1.34. This is newer code which has not been tried
-     on many displays yet, so use the current runtime if it doesn't work.
+   - the normal one, which came with the display or from its maker or Leia (1.34). The code was checked
+     against 1.34.10. It has not been tried on many displays yet, and older versions may not work.
+   - Leia's [developer preview](https://github.com/LeiaInc/LeiaSR-Runtime/releases), 1.39 or newer.
+     Leia calls it a beta, and it replaces the installed LeiaSR, so only try it if the normal one
+     doesn't work.
 2. Start the game and put it in fullscreen or borderless mode on the 3D display, at its native
    resolution.
 3. Press `Left Alt` to show the menu bar, then open `Settings` > `Stereoscopic 3D`.
