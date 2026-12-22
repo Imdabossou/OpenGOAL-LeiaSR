@@ -250,8 +250,8 @@ std::unique_ptr<LegacyLeiaSr> LegacyLeiaSr::create(void* window, std::string& er
   int code = 0;
   IGLWeaver1* weaver = nullptr;
   reason.clear();
-  const bool ok = guarded(
-      reason, [&] { code = f->create_weaver(result->m_context, (HWND)window, &weaver); });
+  const bool ok =
+      guarded(reason, [&] { code = f->create_weaver(result->m_context, (HWND)window, &weaver); });
   if (!ok || code != 0 || !weaver) {
     error = "could not create the weaver: " +
             (reason.empty() ? "error " + std::to_string(code) : reason);

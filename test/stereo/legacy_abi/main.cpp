@@ -6,12 +6,12 @@
 
 #include "../../../game/graphics/opengl_renderer/leiasr_legacy.h"
 
-#define CHECK(c)                                                              \
-  do {                                                                        \
-    if (!(c)) {                                                               \
-      printf("FAIL line %d: %s | %s\n", __LINE__, #c, error.c_str());         \
-      return 1;                                                               \
-    }                                                                         \
+#define CHECK(c)                                                      \
+  do {                                                                \
+    if (!(c)) {                                                       \
+      printf("FAIL line %d: %s | %s\n", __LINE__, #c, error.c_str()); \
+      return 1;                                                       \
+    }                                                                 \
   } while (0)
 
 int main(int argc, char** argv) {

@@ -39,12 +39,12 @@ class LegacyLeiaSr {
  private:
   LegacyLeiaSr() = default;
 
-  void* m_context = nullptr;
-  void* m_weaver = nullptr;
-  void* m_lens = nullptr;
-  unsigned m_texture = 0;
-  int m_width = 0;
-  int m_height = 0;
+  [[maybe_unused]] void* m_context = nullptr;
+  [[maybe_unused]] void* m_weaver = nullptr;
+  [[maybe_unused]] void* m_lens = nullptr;
+  [[maybe_unused]] unsigned m_texture = 0;
+  [[maybe_unused]] int m_width = 0;
+  [[maybe_unused]] int m_height = 0;
 };
 
 }  // namespace stereo
