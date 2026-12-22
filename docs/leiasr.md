@@ -85,7 +85,7 @@ The message on the screen says where a screenshot was saved.
 - Menus and subtitles are flat. `HUD Depth` moves them.
 - The game leaves out things that are just outside its normal view. The scenery is extended for 3D, but the
   sky, water and characters can have a thin gap or appear late at the left and right edges. It's wider with
-  more depth, and with head tracking. `Hide Edges` zooms in to cover the part that comes from the depth.
+  more depth, and with head tracking. `Hide Edges` zooms in to cover it.
 - Pre-rendered videos are flat.
 - Jak 1 is the main target. Jak 2, Jak 3 and Jak X use the same code.
 

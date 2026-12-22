@@ -156,6 +156,7 @@ int main(int, char** argv) {
       for (float side : {-.6f, 0.f, .45f}) {
         float z = m * 4096.f, p[4] = {side * xr * z, .2f * yr * z, z, 0};
         set.stereo_hide_edges = keep;
+        out.begin_frame(1280, 720, true);
         float x[3];
         for (int k = 0; k < 3; k++) {
           if (k == 2)
@@ -200,6 +201,7 @@ int main(int, char** argv) {
   CHECK(worst * 1920 < .25f, "world error");
   CHECK(worst_pre * 1920 < .25f, "pre error");
   set.stereo_hide_edges = true;
+  out.begin_frame(1280, 720, true);
   // 4. 2D things on top don't move, neither do flat buckets, and off means exactly unchanged
   out.begin_eye(1);
   float hud[4] = {.52f, .5f, 16777215.f / 16777216.f, 0};
@@ -224,6 +226,7 @@ int main(int, char** argv) {
     for (float zn : {-.99f, -.5f, .3f})
       for (int k = 0; k < 4; k++) {
         set.stereo_hide_edges = k < 2;
+        out.begin_frame(1280, 720, true);
         out.m_head = {.4f, -.7f};
         out.begin_eye(k % 2);
         float u = .7f;
@@ -420,11 +423,12 @@ int main(int, char** argv) {
     out.change_depth(-1);
     CHECK(std::fabs(set.stereo_scale - 1) < 1e-5, "key scale back");
     // controller
+    bool allow_shortcuts = true;
     auto pad = [&](int button, bool down) {
       SDL_Event e = {};
       e.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
       e.gbutton.button = button;
-      return out.handle_controller_event(e);
+      return out.handle_controller_event(e, allow_shortcuts);
     };
     const int UP = SDL_GAMEPAD_BUTTON_DPAD_UP, LEFT = SDL_GAMEPAD_BUTTON_DPAD_LEFT,
               R3 = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
@@ -436,6 +440,12 @@ int main(int, char** argv) {
     CHECK(pad(LEFT, true) && set.stereo_mode == stereo::Mode::OFF && pad(LEFT, false), "toggle");
     CHECK(!pad(SDL_GAMEPAD_BUTTON_SOUTH, true), "other button");
     out.toggle();
+    // while a button is being assigned: not used, but R3 is still followed
+    allow_shortcuts = false;
+    CHECK(!pad(UP, true) && !pad(UP, false) && !pad(R3, false), "assigning");
+    allow_shortcuts = true;
+    CHECK(!pad(UP, true) && !pad(UP, false), "R3 was released");
+    pad(R3, true);
     set.stereo_controller = false;
     CHECK(!pad(UP, true) && !pad(UP, false), "disabled");
     set.stereo_controller = true;
@@ -533,6 +543,19 @@ int main(int, char** argv) {
     CHECK(worst_eye * 1920 < .25f, "scale error");
     // moving the head is limited softly, so it isn't exact
     CHECK(worst_head * 1920 < 6.f, "head error");
+    // the zoom doesn't change with the screen distance
+    set.stereo_hide_edges = true;
+    float zooms[2];
+    for (int i = 0; i < 2; i++) {
+      set.stereo_convergence = i ? 3.f : 12.f;
+      out.begin_frame(1280, 720, true);
+      zooms[i] = out.m_zoom;
+      CHECK(zooms[i] >= 1 + out.separation(), "zoom hides the edges");
+    }
+    CHECK(zooms[0] == zooms[1], "zoom %f %f", zooms[0], zooms[1]);
+    set.stereo_hide_edges = false;
+    set.stereo_convergence = 20;
+    out.begin_frame(1280, 720, true);
     out.m_head = {100, 100};
     out.begin_eye(0);
     GLfloat ubo[8];
@@ -548,8 +571,8 @@ int main(int, char** argv) {
   {
     set.stereo_steady_scale = false;
     set.stereo_separation = .06f;
-    set.stereo_head_tracking = true;
     out.begin_frame(1280, 720, true);
+    out.m_view_slope += .04f;  // as with head tracking, which needs LeiaSR
     out.begin_eye(0);
     out.set_projection(c);
     // planes of the test camera, as unit vectors that point inside
@@ -611,6 +634,11 @@ int main(int, char** argv) {
         if (flat_bucket) {
           float w[4] = {.52f, .5f, .3f, 0};
           CHECK(std::fabs(run(pre, w, 3).x() - .32f - want) < 1e-5, "menu depth");
+          // a model
+          cam_uniforms(c, world);
+          float p[4] = {c.trans.x(), c.trans.y(), c.trans.z() + 8192, 0};
+          Vector4f model = run(world, p, 3);
+          CHECK(std::fabs(model.x() / model.w() - want) < 1e-5, "HUD model depth");
         }
       }
     }

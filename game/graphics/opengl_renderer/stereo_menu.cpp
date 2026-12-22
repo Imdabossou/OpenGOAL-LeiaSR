@@ -72,7 +72,9 @@ void ghosting(Settings& s) {
   hint("For faint double images. Needs LeiaSR 1.39 or newer.");
   if (s.stereo_ghosting == StereoGhosting::FIXED ||
       s.stereo_ghosting == StereoGhosting::FOLLOW_EYES) {
+    ImGui::BeginDisabled(!g_output.has_ghosting_strength());
     ImGui::SliderFloat("Reduction Strength", &s.stereo_ghosting_strength, 0.f, 2.f, "%.2f", CLAMP);
+    ImGui::EndDisabled();
   }
   ImGui::EndDisabled();
 }

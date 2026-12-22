@@ -203,7 +203,12 @@ bool StereoOutput::begin_frame(int window_w, int window_h, bool allow) {
   m_view_slope = 0.f;
   if (m_active) {
     const auto& settings = Gfx::g_debug_settings;
-    m_view_slope = separation() + (settings.stereo_head_tracking ? MAX_HEAD_SHIFT : 0.f);
+    const float head = settings.stereo_head_tracking && has_head_tracking() ? MAX_HEAD_SHIFT : 0.f;
+    m_view_slope = separation() + head;
+    // The separation for a steady scale changes all the time, but the zoom must not.
+    m_zoom = !settings.stereo_hide_edges    ? 1.f
+             : settings.stereo_steady_scale ? 1.f + settings.stereo_limit + head
+                                            : 1.f + settings.stereo_separation + head;
     m_view_convergence = m_convergence * METER;
     if (!settings.stereo_setup_done && !m_shown_hint) {
       m_shown_hint = true;
@@ -246,9 +251,10 @@ void StereoOutput::set_scene_shift(bool enable) {
     };
     const float aspect = (float)m_width / (float)m_height;
     params = shader_params(m_projection, eye * shift + head_shift(m_head.x()),
-                           head_shift(m_head.y()) * aspect, m_convergence,
-                           settings.stereo_hide_edges ? 1.f + m_view_slope : 1.f);
+                           head_shift(m_head.y()) * aspect, m_convergence, m_zoom);
   } else {
+    // also for models that are part of the HUD
+    params.horizontal.x() = eye * settings.stereo_hud_depth;
     params.vertical.z() = 1.f;
   }
   params.horizontal.w() = eye * settings.stereo_hud_depth;
@@ -532,7 +538,7 @@ bool StereoOutput::take_screenshot_request() {
   return result;
 }
 
-bool StereoOutput::handle_controller_event(const SDL_Event& event) {
+bool StereoOutput::handle_controller_event(const SDL_Event& event, bool allow) {
   if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
     m_shortcut_held = false;
     m_shortcut_buttons = 0;
@@ -544,6 +550,7 @@ bool StereoOutput::handle_controller_event(const SDL_Event& event) {
   const auto button = event.gbutton.button;
   if (button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
     m_shortcut_held = down;
+    m_shortcut_controller = event.gbutton.which;
     return false;
   }
   if (button < SDL_GAMEPAD_BUTTON_DPAD_UP || button > SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
@@ -555,7 +562,8 @@ bool StereoOutput::handle_controller_event(const SDL_Event& event) {
     m_shortcut_buttons &= ~bit;
     return ours;
   }
-  if (!m_shortcut_held || !Gfx::g_debug_settings.stereo_controller) {
+  if (!allow || !m_shortcut_held || event.gbutton.which != m_shortcut_controller ||
+      !Gfx::g_debug_settings.stereo_controller) {
     return false;
   }
   m_shortcut_buttons |= bit;
@@ -587,13 +595,14 @@ std::string StereoOutput::report() const {
       "{}\n3D: depth {:.4f}{}, steady scale {}, scale {:.2f}, limit {:.3f}, screen at {:.1f} m, "
       "automatic {}, pop-out {}, hide edges {}, HUD {:.3f}\n"
       "Head tracking: {}, sees eyes {}, strength {:.2f}, position {:.2f} {:.2f}\n"
-      "Ghosting: setting {}, strength {:.2f}, from LeiaSR: mode {}, {:.4f}, {:.4f} {}",
+      "Ghosting: setting {}, strength {:.2f}, can change strength {}, from LeiaSR: mode {}, "
+      "{:.4f}, {:.4f} {}",
       m_report, separation(), is_limited() ? " (limited)" : "", s.stereo_steady_scale,
       s.stereo_scale, s.stereo_limit, m_convergence, s.stereo_auto_convergence,
       (int)s.stereo_pop_out, s.stereo_hide_edges, s.stereo_hud_depth, s.stereo_head_tracking,
       m_head_found, s.stereo_head_strength, m_head.x(), m_head.y(), (int)s.stereo_ghosting,
-      s.stereo_ghosting_strength, m_ghosting_mode, m_ghosting_fixed, m_ghosting_moving,
-      m_ghosting_error);
+      s.stereo_ghosting_strength, m_ghosting_has_strength, m_ghosting_mode, m_ghosting_fixed,
+      m_ghosting_moving, m_ghosting_error);
 }
 
 std::string StereoOutput::message() const {
@@ -1007,6 +1016,7 @@ void StereoOutput::check_lens() {
 
 void StereoOutput::shutdown_leiasr() {
   m_sr_legacy.reset();
+  m_has_weaved = false;
   m_ghosting_read = false;
   m_ghosting_changed = false;
   m_ghosting_error.clear();
@@ -1030,6 +1040,9 @@ void StereoOutput::shutdown_leiasr() {
 
 // x to the right, and y up. The unit doesn't matter.
 bool StereoOutput::get_eyes(math::Vector3f& left, math::Vector3f& right) {
+  if (!m_has_weaved) {
+    return false;
+  }
   if (m_sr_legacy) {
     return m_sr_legacy->eyes(left.data(), right.data());
   }
@@ -1057,8 +1070,9 @@ void StereoOutput::apply_ghosting() {
     m_ghosting_read = true;
     SrACTMode mode = SR_ACT_MODE_OFF;
     check(srWeaverGetACTMode(weaver, &mode));
-    check(srWeaverGetCrosstalkStaticFactor(weaver, &m_ghosting_fixed));
-    check(srWeaverGetCrosstalkDynamicFactor(weaver, &m_ghosting_moving));
+    m_ghosting_has_strength =
+        SR_SUCCEEDED(srWeaverGetCrosstalkStaticFactor(weaver, &m_ghosting_fixed)) &&
+        SR_SUCCEEDED(srWeaverGetCrosstalkDynamicFactor(weaver, &m_ghosting_moving));
     m_ghosting_mode = (int)mode;
   }
   const bool change = settings.stereo_ghosting != Setting::AUTO;
@@ -1075,8 +1089,11 @@ void StereoOutput::apply_ghosting() {
                                                         : SR_ACT_MODE_DYNAMIC;
   }
   check(srWeaverSetACTMode(weaver, mode));
-  check(srWeaverSetCrosstalkStaticFactor(weaver, m_ghosting_fixed * strength));
-  check(srWeaverSetCrosstalkDynamicFactor(weaver, m_ghosting_moving * strength));
+  if (m_ghosting_has_strength) {
+    m_ghosting_has_strength =
+        SR_SUCCEEDED(srWeaverSetCrosstalkStaticFactor(weaver, m_ghosting_fixed * strength)) &&
+        SR_SUCCEEDED(srWeaverSetCrosstalkDynamicFactor(weaver, m_ghosting_moving * strength));
+  }
 }
 
 void StereoOutput::weave() {
@@ -1106,6 +1123,7 @@ void StereoOutput::weave() {
     shutdown_leiasr();
     m_sr_failed = true;
   } else {
+    m_has_weaved = true;
     check_lens();
   }
 }

@@ -23,6 +23,8 @@ static struct {
   int instances = 0, enables = 0, alive = 0, weaves = 0;
   bool has_lens = true;
   bool act = true, tracked = true;
+  bool act_modes = true;
+  bool eyes_too_early = false;
   int act_mode = SR_ACT_MODE_DYNAMIC;
   float act_fixed = .02f, act_moving = .01f;
   SrPoint3f left{-32, 10, 600}, right{32, 10, 600};
@@ -78,6 +80,7 @@ SrResult SR_CALL srWeaverWeave(SrWeaver) {
   return SR_SUCCESS;
 }
 SrResult SR_CALL srWeaverGetPredictedEyePositions(SrWeaver, SrPoint3f* l, SrPoint3f* r) {
+  sim.eyes_too_early |= sim.weaves == 0;
   *l = sim.left;
   *r = sim.right;
   return sim.tracked ? SR_SUCCESS : SR_ERROR_PLATFORM_DISCONNECTED;
@@ -87,7 +90,7 @@ static SrResult act() {
 }
 SrResult SR_CALL srWeaverGetACTMode(SrWeaver, SrACTMode* m) {
   *m = (SrACTMode)sim.act_mode;
-  return SR_SUCCESS;
+  return sim.act_modes ? SR_SUCCESS : SR_ERROR_FEATURE_NOT_SUPPORTED;
 }
 SrResult SR_CALL srWeaverSetACTMode(SrWeaver, SrACTMode m) {
   sim.act_mode = m;
@@ -414,6 +417,10 @@ int main() {
   CHECK(!g_output.sees_eyes() && g_output.m_head.x() > far_right * .8f);
   frames(300);
   CHECK(g_output.m_head.x() < .01f);
+  // already on when LeiaSR starts
+  start([] {});
+  frames(3);
+  CHECK(!sim.eyes_too_early && g_output.sees_eyes());
   // nonsense from the tracker
   sim.tracked = true;
   sim.left = sim.right = {0, 0, 0};
@@ -438,8 +445,15 @@ int main() {
   sim.act_fixed = .05f;  // LeiaSR changed it
   frames(2);
   CHECK(sim.act_fixed == .05f);
-  // not supported
+  // only the mode can be changed
   start([] { sim.act = false; });
+  set.stereo_ghosting = Ghosting::OFF;
+  frames(2);
+  CHECK(g_output.has_ghosting_control() && !g_output.has_ghosting_strength());
+  CHECK(sim.act_mode == SR_ACT_MODE_OFF);
+  set.stereo_ghosting = Ghosting::AUTO;
+  // not supported
+  start([] { sim.act = sim.act_modes = false; });
   frames(2);
   CHECK(!g_output.has_ghosting_control() && says("in 3D mode"));
   CHECK(g_output.report().find("not supported") != std::string::npos);

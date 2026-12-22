@@ -110,8 +110,9 @@ class StereoOutput {
   void request_screenshot();
   bool take_screenshot_request();
   void set_message(const std::string& text, int ms = 2000);
-  // Hold R3 and press the d-pad. Returns true if the game shouldn't get this event.
-  bool handle_controller_event(const SDL_Event& event);
+  // Hold R3 and press the d-pad. Returns true if the game shouldn't get this event. It must see all
+  // events, also those where shortcuts are not allowed.
+  bool handle_controller_event(const SDL_Event& event, bool allow);
   // what a key did, shown for a short time. Empty if there is nothing to show.
   std::string message() const;
   // the convergence that is being used, in meters
@@ -122,6 +123,7 @@ class StereoOutput {
   bool has_head_tracking() const { return m_active && leiasr_running(); }
   bool sees_eyes() const { return m_head_found; }
   bool has_ghosting_control() const { return m_sr_weaver && m_ghosting_error.empty(); }
+  bool has_ghosting_strength() const { return has_ghosting_control() && m_ghosting_has_strength; }
 
   // shown instead of, or on top of the game, by the setup
   enum class TestPicture { NONE, EYES, HUD };
@@ -189,17 +191,20 @@ class StereoOutput {
   math::Vector3f m_camera_dir = math::Vector3f::zero();
   float m_view_slope = 0.f;  // see extra_view_radius
   float m_view_convergence = 0.f;
+  float m_zoom = 1.f;
 
   // Head tracking. In units of half the distance between the eyes, x to the right and y up.
   math::Vector2f m_head_center = math::Vector2f::zero();
   math::Vector2f m_head = math::Vector2f::zero();
   bool m_head_started = false;
+  bool m_has_weaved = false;  // LeiaSR doesn't know where the eyes are before this
   bool m_head_found = false;
   u64 m_head_time = 0;
 
   // what LeiaSR uses to reduce ghosting, if we don't change it
   bool m_ghosting_read = false;
   bool m_ghosting_changed = false;
+  bool m_ghosting_has_strength = false;
   int m_ghosting_mode = 0;
   float m_ghosting_fixed = 0.f;
   float m_ghosting_moving = 0.f;
@@ -209,6 +214,7 @@ class StereoOutput {
   bool m_want_screenshot = false;
   bool m_shown_hint = false;
   bool m_shortcut_held = false;
+  SDL_JoystickID m_shortcut_controller = 0;
   u32 m_shortcut_buttons = 0;  // pressed for a shortcut, so the game must not see their release
   GLuint m_anaglyph_program = 0;
   GLuint m_anaglyph_vao = 0;

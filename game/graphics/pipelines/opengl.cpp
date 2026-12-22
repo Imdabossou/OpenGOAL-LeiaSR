@@ -611,7 +611,7 @@ void GLDisplay::process_sdl_events() {
         ImGui_ImplSDL3_ProcessEvent(&evt);
       }
     }
-    if (m_input_manager->get_waiting_for_bind() || !stereo::g_output.handle_controller_event(evt)) {
+    if (!stereo::g_output.handle_controller_event(evt, !m_input_manager->get_waiting_for_bind())) {
       auto p = scoped_prof("sdl-input-monitor-process-event");
       m_input_manager->process_sdl_event(evt);
     }
