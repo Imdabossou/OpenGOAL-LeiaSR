@@ -3,7 +3,6 @@
 #include <cstdlib>
 #include <stdexcept>
 
-#define COMPILING_DLL_SimulatedRealityOpenGL
 #include "sr/weaver/glweaver.h"
 
 namespace {
@@ -44,7 +43,15 @@ class FakeWeaver : public SR::IGLWeaver1 {
 
 SR::IGLWeaver1::~IGLWeaver1() {}
 
-WeaverErrorCode SR::CreateGLWeaver(SRContext&, HWND window, IGLWeaver1** weaver) {
+// The real declaration can't be used, because it also exports classes which are not here.
+static_assert(std::is_same_v<decltype(&SR::CreateGLWeaver),
+                             WeaverErrorCode (*)(SR::SRContext&, HWND, SR::IGLWeaver1**)>);
+#pragma comment(linker,                                                                    \
+                "/EXPORT:?CreateGLWeaver@SR@@YA?AW4WeaverErrorCode@@AEAVSRContext@1@PEAUH" \
+                "WND__@@PEAPEAVIGLWeaver1@1@@Z=fake_create_weaver")
+extern "C" WeaverErrorCode fake_create_weaver(SR::SRContext&,
+                                              HWND window,
+                                              SR::IGLWeaver1** weaver) {
   printf("create_weaver %d\n", (int)(intptr_t)window);
   if (getenv("FAKE_SR_NO_WEAVER")) {
     return WeaverTextureNotFound;

@@ -1,5 +1,6 @@
 // A stand-in for SimulatedRealityCore.dll, built with the headers of the LeiaSR SDK.
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 

@@ -1,9 +1,10 @@
 // A stand-in for SimulatedRealityDisplays.dll, built with the headers of the LeiaSR SDK.
 #include <cstdio>
-#include <stdexcept>
+#include <cstdlib>
 
 #define COMPILING_DLL_SimulatedRealityDisplays
 #include "sr/displays_c.h"
+#undef COMPILING_DLL_SimulatedRealityDisplays
 #include "sr/world/display/display.h"
 
 static bool g_lens = false;
@@ -69,9 +70,11 @@ class FakeManager : public SR::IDisplayManager {
 };
 }  // namespace
 
-namespace SR {
-extern "C" __declspec(dllexport) IDisplayManager* GetDisplayManagerInstance(SRContext&) {
+// The real declaration can't be used, because it also exports classes which are not here.
+static_assert(std::is_same_v<decltype(&SR::GetDisplayManagerInstance),
+                             SR::IDisplayManager* (*)(SR::SRContext&)>);
+#pragma comment(linker, "/EXPORT:GetDisplayManagerInstance=fake_get_display_manager")
+extern "C" SR::IDisplayManager* fake_get_display_manager(SR::SRContext&) {
   static FakeManager manager;
   return &manager;
 }
-}  // namespace SR

@@ -1,15 +1,15 @@
 @echo off
-rem Usage: run.bat <include folder of the LeiaSR SDK>, in a Visual Studio x64 command prompt.
+rem Usage: run.bat <folder of the LeiaSR SDK>, in a Visual Studio x64 command prompt.
 setlocal
 cd /d "%~dp0"
 if not exist out mkdir out
 cd out
 
 rem LeiaSR is built like this
-set FAKE=cl /nologo /LD /MD /EHsc /std:c++17 /utf-8 /W0 /I"%~1"
+set FAKE=cl /nologo /LD /MD /EHsc /std:c++17 /utf-8 /W0 /I"%~1\include" /I"%~1\third_party\OpenCV\include" /I"%~1\third_party\asio\include" /I"%~1\third_party\GLog\include"
 %FAKE% ..\fake_core.cpp /Fe:SimulatedRealityCore.dll || exit /b 1
-%FAKE% ..\fake_displays.cpp SimulatedRealityCore.lib /Fe:SimulatedRealityDisplays.dll || exit /b 1
-%FAKE% ..\fake_opengl.cpp SimulatedRealityCore.lib /Fe:SimulatedRealityOpenGL.dll || exit /b 1
+%FAKE% ..\fake_displays.cpp /Fe:SimulatedRealityDisplays.dll || exit /b 1
+%FAKE% ..\fake_opengl.cpp /Fe:SimulatedRealityOpenGL.dll || exit /b 1
 rem and the game like this
 clang-cl /nologo /MT /O2 /EHsc /std:c++17 /utf-8 /W3 ..\main.cpp ..\..\..\..\game\graphics\opengl_renderer\leiasr_legacy.cpp advapi32.lib /Fe:main.exe || exit /b 1
 

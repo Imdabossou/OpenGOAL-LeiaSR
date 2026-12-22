@@ -30,10 +30,10 @@ jobs:
           curl -sSfL -o sdk.zip "$SDK_URL"
           echo "$SDK_SHA256 *sdk.zip" | sha256sum -c
           7z x -bso0 -osdk sdk.zip
-          mv sdk/*/include sdk-include
+          mv sdk/* leiasr-sdk
       - name: Build and run
         shell: cmd
-        run: test\stereo\legacy_abi\run.bat "%CD%\sdk-include"
+        run: test\stereo\legacy_abi\run.bat "%CD%\leiasr-sdk"
       - uses: actions/upload-artifact@v7
         with:
           name: legacy-check
