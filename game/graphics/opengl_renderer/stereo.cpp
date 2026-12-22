@@ -197,6 +197,7 @@ bool StereoOutput::begin_frame(int window_w, int window_h, bool allow) {
     m_active = ready && update_target(window_w, window_h);
   }
 
+  m_menu_visible = false;
   update_convergence();
   update_head();
 
@@ -303,7 +304,7 @@ void StereoOutput::set_projection(const GoalBackgroundCameraData& camera) {
 
 void StereoOutput::capture_depth(GLuint fbo, int w, int h, bool multisampled) {
   if (!m_active || !Gfx::g_debug_settings.stereo_auto_convergence || m_depth_fence ||
-      !m_projection.valid) {
+      !m_projection.valid || m_menu_visible) {
     return;
   }
   GLint old_read = 0, old_draw = 0;

@@ -19,6 +19,7 @@
 #include "game/graphics/gfx.h"
 #include "game/graphics/opengl_renderer/BlitDisplays.h"
 #include "game/graphics/opengl_renderer/OpenGLRenderer.h"
+#include "game/graphics/opengl_renderer/foreground/Merc2.h"
 #include "game/graphics/opengl_renderer/stereo.h"
 #include "game/runtime.h"
 
@@ -38,9 +39,118 @@ using Rgb = std::array<int, 3>;
 static Rgb g_colors[2];
 static int g_paints = 0;
 
+// Two models that are both a square: a part of the ring in the menus, and something in the scene.
+static const char* const MODELS[] = {"hud-ring-part-lod0", "test-lod0"};
+static Merc2* g_merc = nullptr;  // draw the models if set
+static const float MODEL_METERS = 2, MODEL_X[] = {-.4f, .4f}, MODEL_SIZE = .05f;
+static const stereo::Projection MODEL_PROJECTION{true, -1.f, 2048.f, 4096.f, .8332f};
+
+static void add_models(tfrag3::Level& level) {
+  auto& merc = level.merc_data;
+  DrawMode draw_mode, shiny;
+  for (auto* m : {&draw_mode, &shiny}) {
+    m->enable_depth_write();
+    m->enable_zt();
+    m->set_depth_test(GsTest::ZTest::GEQUAL);
+    m->set_alpha_test(DrawMode::AlphaTest::ALWAYS);
+    m->set_alpha_blend(DrawMode::AlphaBlend::SRC_0_DST_DST);
+  }
+  shiny.enable_ab();
+  for (int i = 0; i < 4; i++) {
+    auto& v = merc.vertices.emplace_back();
+    memset(&v, 0, sizeof(v));
+    v.pos[0] = i & 1 ? 1 : -1;
+    v.pos[1] = i & 2 ? 1 : -1;
+    v.normal[2] = 1;
+    v.weights[0] = 1;
+    memset(v.rgba, 255, 4);
+    merc.indices.push_back(i);
+  }
+  for (auto* name : MODELS) {
+    auto& model = merc.models.emplace_back();
+    model.name = name;
+    model.max_draws = 1;
+    model.max_bones = 1;
+    model.st_vif_add = 0;
+    model.xyz_scale = model.st_magic = 1;
+    auto& effect = model.effects.emplace_back();
+    effect.has_envmap = true;
+    effect.envmap_mode = shiny;
+    effect.envmap_texture = 0;
+    auto& draw = effect.all_draws.emplace_back();
+    draw.mode = draw_mode;
+    draw.first_index = 0;
+    draw.index_count = 4;
+    draw.num_triangles = 2;
+  }
+}
+
+// what the game sends for a model. The first one is red and the second one is green, and the part
+// for reflections is blue.
+static std::vector<u8> model_packet(int i) {
+  std::vector<u8> mem(1024);
+  strcpy((char*)mem.data(), MODELS[i]);
+  u32 at = 128;
+  Merc2::VuLights lights{};
+  lights.ambient = math::Vector4f(i == 0, i == 1, 0, 1);
+  memcpy(&mem[at], &lights, sizeof(lights));
+  at += sizeof(lights);
+  mem[at + 1] = 0xff;  // only bone 0
+  at += 128;
+  const u32 matrix_at = 768;
+  memcpy(&mem[at], &matrix_at, 4);
+  at += 16;
+  mem[at] = mem[at + 8] = mem[at + 16] = 1;  // the only effect
+  at += 32;
+  memset(&mem[at], 255, 4);
+  mem[at] = mem[at + 1] = 0;
+  // see merc2.vert
+  Merc2::MercMat mat{};
+  const float w = MODEL_METERS * MODEL_PROJECTION.w_per_meter;
+  mat.tmat[0].x() = -MODEL_SIZE * 256 * w;
+  mat.tmat[1].y() = -20 * w;
+  mat.tmat[3] = math::Vector4f(MODEL_X[i] * 256 * w, 0,
+                               (MODEL_PROJECTION.a + MODEL_PROJECTION.b / w) * w * 8388608, w) *
+                -1.f;
+  for (int k = 0; k < 3; k++)
+    mat.nmat[k][k] = 1;
+  memcpy(&mem[matrix_at], &mat, sizeof(mat));
+  return mem;
+}
+
+static void draw_models(SharedRenderState* rs, ScopedProfilerNode& prof) {
+  glDepthMask(GL_TRUE);
+  glClearDepth(0);
+  glClear(GL_DEPTH_BUFFER_BIT);
+  math::Vector4f matrix[4];
+  for (int i = 0; i < 4; i++) {
+    matrix[i] = math::Vector4f::zero();
+    matrix[i][i] = 1;
+  }
+  g_merc->switch_to_emerc(rs);
+  for (auto* u : {&g_merc->m_emerc_uniforms, &g_merc->m_merc_uniforms}) {
+    if (u == &g_merc->m_merc_uniforms)
+      g_merc->switch_to_merc2(rs);
+    glUniform4f(u->hvdf_offset, 2048, 2048, 8388608, 0);
+    glUniform4f(u->fog, 1, 255, 255, 0);
+    glUniformMatrix4fv(u->perspective_matrix, 1, GL_FALSE, matrix[0].data());
+  }
+  MercDebugStats stats{};
+  // the ring is first and last, so what comes after it is checked as well
+  for (int i : {0, 1, 0}) {
+    const auto mem = model_packet(i);
+    DmaTransfer transfer;
+    transfer.data = mem.data();
+    g_merc->handle_pc_model(transfer, rs, prof, &stats);
+  }
+  g_merc->flush_draw_buckets(rs, prof, &stats);
+  CHECK(stats.num_missing_models == 0 && stats.num_draw_flush == 1, "models: %d missing, %d parts",
+        stats.num_missing_models, stats.num_draw_flush);
+}
+
 struct Painter : BucketRenderer {
   Painter(int id) : BucketRenderer("test-painter", id) {}
-  void render(DmaFollower& dma, SharedRenderState* rs, ScopedProfilerNode&) override {
+  void render(DmaFollower& dma, SharedRenderState* rs, ScopedProfilerNode& prof) override {
     while (dma.current_tag_offset() != rs->next_bucket)
       dma.read_and_advance();
     const auto& c = g_colors[stereo::g_output.active() ? stereo::g_output.m_eye : 0];
@@ -48,6 +158,8 @@ struct Painter : BucketRenderer {
     glColorMask(1, 1, 1, 1);
     glClearColor(c[0] / 255.f, c[1] / 255.f, c[2] / 255.f, .5f);
     glClear(GL_COLOR_BUFFER_BIT);
+    if (g_merc)
+      draw_models(rs, prof);
     g_paints++;
   }
   void draw_debug_window() override {}
@@ -148,6 +260,7 @@ int main(int, char** argv) {
   {
     tfrag3::Level empty;
     add_dummy_textures(empty, fs::path(argv[1]) / "game/graphics/opengl_renderer");
+    add_models(empty);
     Serializer ser;
     empty.serialize(ser);
     auto data = ser.get_save_result();
@@ -331,6 +444,71 @@ int main(int, char** argv) {
       expect("after screenshot", red, blue);
       e = glGetError();
       CHECK(e == GL_NO_ERROR, "game %d GL error %x at the end", game, e);
+    }
+    if (version == GameVersion::Jak2 || version == GameVersion::Jak3) {
+      // the ring in the menus has to be where 2D things are, and not where the scene is
+      auto& set = Gfx::g_debug_settings;
+      const auto old = set;
+      auto& out = stereo::g_output;
+      set.stereo_auto_convergence = set.stereo_steady_scale = false;
+      set.stereo_separation = .05f;
+      set.stereo_convergence = 10;
+      g_colors[0] = g_colors[1] = {0, 0, 0};
+      out.m_projection = MODEL_PROJECTION;
+      // the middle of what has this color, from -1 to 1
+      auto middle = [&](int k, int color) {
+        std::vector<u8> row(640 * 4);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, out.m_fbo);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glReadPixels(k * 640, 180, 640, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+        int first = -1, last = -1;
+        for (int x = 0; x < 640; x++) {
+          // only one of the models, together with its reflection
+          if (row[x * 4 + color] > 60 && row[x * 4 + 2] > 60) {
+            first = first < 0 ? x : first;
+            last = x;
+          }
+        }
+        CHECK(first >= 0 && std::abs(last - first + 1 - MODEL_SIZE * 640) <= 6,
+              "game %d model %d eye %d is from %d to %d", game, color, k, first, last);
+        return (first + last + 1) / 640.f - 1;
+      };
+      for (int msaa : {1, 4}) {
+        o.msaa_samples = msaa;
+        for (float hud : {0.f, .04f, -.03f}) {
+          set.stereo_hud_depth = hud;
+          for (bool scene_moves : {true, false}) {
+            set.stereo_hide_edges = scene_moves;  // this zooms the scene, but not the menu
+            g_merc = r->m_merc2.get();
+            frame();
+            g_merc = nullptr;
+            for (int k = 0; k < 2; k++) {
+              const float side = k ? 1 : -1;
+              const float ring = middle(k, 0), scene = middle(k, 1);
+              const float zoom = scene_moves ? 1.05f : 1;
+              CHECK(std::fabs(ring - (MODEL_X[0] + side * hud)) < .012f,
+                    "game %d ring at %f in eye %d, HUD depth %f", game, ring, k, hud);
+              CHECK(std::fabs(scene - (MODEL_X[1] * zoom + side * .05f * (1 - 10 / MODEL_METERS))) <
+                        .012f,
+                    "game %d scene model at %f in eye %d", game, scene, k);
+            }
+          }
+        }
+        // the ring says nothing about how far away the scene is
+        set.stereo_auto_convergence = true;
+        out.clear_depth_fence();
+        g_merc = r->m_merc2.get();
+        frame();
+        CHECK(!out.m_depth_fence, "game %d measured the ring", game);
+        g_merc = nullptr;
+        frame();
+        CHECK(out.m_depth_fence, "game %d doesn't measure after the menu", game);
+        out.clear_depth_fence();
+        set.stereo_auto_convergence = false;
+      }
+      const GLenum e = glGetError();
+      CHECK(e == GL_NO_ERROR, "game %d GL error %x with models", game, e);
+      set = old;
     }
     printf("game %d: %d buckets, blit bucket %d\n", game, n, blit);
     fflush(stdout);

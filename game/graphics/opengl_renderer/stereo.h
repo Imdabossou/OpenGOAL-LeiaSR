@@ -8,6 +8,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "common/math/Vector.h"
 
@@ -58,6 +59,13 @@ ShaderParams shader_params(const Projection& proj,
 
 // GLSL inserted in vertex shaders which use stereo.
 extern const char* const SHADER_SOURCE;
+
+// The ring in the menus of Jak 2 and 3 is a model in front of the camera, but its text and icons
+// are 2D, so it has to be flat to line up with them.
+inline bool is_menu_model(std::string_view name) {
+  return name.starts_with("hud-ring");
+}
+
 constexpr int UNIFORM_BINDING = 8;
 
 /*!
@@ -73,6 +81,9 @@ class StereoOutput {
   void begin_eye(int eye);
   // Turn the shift on/off within an eye. Things drawn without it appear on the screen's surface.
   void set_scene_shift(bool enable);
+  bool scene_shift() const { return m_shift_enabled; }
+  // Call when a menu model is drawn. Its distance doesn't say anything about the scene.
+  void set_menu_visible() { m_menu_visible = true; }
   // Remember the projection used by the game.
   void set_projection(const GoalBackgroundCameraData& camera);
   // How much further than the game's own view the eyes can see at the place of this sphere. All in
@@ -153,6 +164,7 @@ class StereoOutput {
   bool m_active = false;
   int m_eye = 0;
   bool m_shift_enabled = true;
+  bool m_menu_visible = false;  // in this frame
   Projection m_projection;
 
   GLuint m_ubo = 0;

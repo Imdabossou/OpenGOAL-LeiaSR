@@ -6,6 +6,7 @@
 
 #include "game/graphics/opengl_renderer/EyeRenderer.h"
 #include "game/graphics/opengl_renderer/background/background_common.h"
+#include "game/graphics/opengl_renderer/stereo.h"
 
 #include "third-party/imgui/imgui.h"
 
@@ -635,6 +636,10 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
   args.lights = lights;
   args.first_bone = first_bone;
   args.no_texture = render_state->version == GameVersion::Jak3 && model_no_texture;
+  args.flat = stereo::is_menu_model(model->name);
+  if (args.flat) {
+    stereo::g_output.set_menu_visible();
+  }
 
   // loop over effects, creating draws for each
   for (size_t ei = 0; ei < model->effects.size(); ei++) {
@@ -1074,7 +1079,7 @@ Merc2::Draw* Merc2::try_alloc_envmap_draw(const tfrag3::MercDraw& mdraw,
   }
 
   Draw* draw = &args.lev_bucket->envmap_draws[args.lev_bucket->next_free_envmap_draw++];
-  draw->flags = 0;
+  draw->flags = args.flat ? FLAT : 0;
   draw->first_index = mdraw.first_index;
   draw->index_count = mdraw.index_count;
   draw->mode = envmap_mode;
@@ -1096,7 +1101,7 @@ Merc2::Draw* Merc2::try_alloc_envmap_draw(const tfrag3::MercDraw& mdraw,
 
 Merc2::Draw* Merc2::alloc_normal_draw(const tfrag3::MercDraw& mdraw, const DrawArgs& args) {
   Draw* draw = &args.lev_bucket->draws[args.lev_bucket->next_free_draw++];
-  draw->flags = 0;
+  draw->flags = args.flat ? FLAT : 0;
   draw->first_index = mdraw.first_index;
   draw->index_count = mdraw.index_count;
   draw->mode = mdraw.mode;
@@ -1235,9 +1240,11 @@ void Merc2::do_draws(const Draw* draw_array,
   bool normal_vtx_buffer_bound = true;
 
   bool fog_on = true;
+  const bool scene_shift = stereo::g_output.scene_shift();
 
   for (u32 di = 0; di < num_draws; di++) {
     auto& draw = draw_array[di];
+    stereo::g_output.set_scene_shift(scene_shift && !(draw.flags & FLAT));
     if (draw.flags & MOD_VTX) {
       glBindVertexArray(draw.mod_vtx_buffer.vao);
       glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, lev->merc_indices);
@@ -1360,6 +1367,8 @@ void Merc2::do_draws(const Draw* draw_array,
                      GL_UNSIGNED_INT, (void*)(sizeof(u32) * draw.first_index));
     }
   }
+
+  stereo::g_output.set_scene_shift(scene_shift);
 
   if (!normal_vtx_buffer_bound) {
     glBindVertexArray(m_vao);
