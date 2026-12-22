@@ -17,8 +17,11 @@ No game files are included: you need a disc image (`.iso`) made from your own co
 
 ## Use it
 
-1. Install the LeiaSR runtime that came with the display, or from
-   [Leia](https://github.com/LeiaInc/LeiaSR-Runtime/releases), and check that its own demo works.
+1. LeiaSR must be installed, and its own demo must work. Both kinds are supported:
+   - the current [LeiaSR runtime from Leia](https://github.com/LeiaInc/LeiaSR-Runtime/releases), 1.39 or
+     newer
+   - the older one that came with the display, such as 1.34. This is newer code which has not been tried
+     on many displays yet, so use the current runtime if it doesn't work.
 2. Start the game and put it in fullscreen or borderless mode on the 3D display, at its native
    resolution.
 3. Press `Left Alt` to show the menu bar, then open `Settings` > `Stereoscopic 3D`.
@@ -30,7 +33,7 @@ No game files are included: you need a disc image (`.iso`) made from your own co
 | Depth | The strength of the effect. Lower it if distant things look double. |
 | Screen Distance | Things at this distance are on the surface of the screen. Nearer things come out of it. |
 | Reconnect LeiaSR | Try again after connecting the display or starting the runtime |
-| Copy Report | Copies the details of the connection to the display, to paste in a bug report |
+| Copy Report | Copies the details of the connection to the display, to paste in a bug report. `Runtime` says which LeiaSR is used. |
 
 The settings are saved when the game is closed.
 

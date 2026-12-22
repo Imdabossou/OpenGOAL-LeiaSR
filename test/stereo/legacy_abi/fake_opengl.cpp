@@ -5,6 +5,9 @@
 
 #include "sr/weaver/glweaver.h"
 
+// OpenCV isn't linked. The headers need this, but it is never called.
+void cv::String::deallocate() {}
+
 namespace {
 [[noreturn]] void wrong() {
   printf("WRONG FUNCTION\n");
